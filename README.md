@@ -34,16 +34,19 @@ Most to-do apps treat every task the same. TMBO is built around three ideas:
 - **Dated lists**: every day has its own list, with a week strip and progress bar.
 - **Carry-over**: a per-task switch moves unfinished one-time tasks to the next day ("Carried 2 days · from Sep 24"). Tasks without it are marked *Missed*.
 - **Optional reminder time** on any task.
+- **Task and event add-ons** (v1.1): a tick-off **checklist**, **photos** and clickable **links** on any task or event. They carry over with the task, and checklists on repeating tasks reset each day.
+- **Private photo storage**: up to 5 photos per task, a **25 MB per-person meter**, and an offer to remove a finished task's photos to free up space.
 
 ### 🏠 Home screen
 - A **motivational graphic** you can customize: 4 illustrated scenes or your own photo, 6 color themes, and 3 quote styles.
-- **Quotes**: the default is *"There Must Be Order."*, with 13 more built in. You can write your own or **shuffle** randomly (optionally on every launch).
+- **Quotes**: the default is *"There Must Be Order."*, with 13 more built in. You can write your own or **shuffle** randomly (optionally on every launch), and pick the **quote color**.
+- A **"+" menu** to add a task, add an event or start studying.
 - **Today's Top 3**: your most important tasks, which you can check off right from Home.
 - A **countdown** to your next event, plus stats for the day.
 
 ### 📅 Calendar & events
 - A month view with task dots and event markers.
-- **Events** (tests, interviews, deadlines) with countdown cards.
+- **Events** (tests, interviews, deadlines) with countdown cards. Multi-day events have a start and end date and are shaded in their own color across the calendar (v1.1).
 - **Prep reminders** at 2 weeks, 1 week, 3 days, 1 day before and the day of, with messages tailored to the event type.
 - An optional **daily "Prepare: …" task** that appears on your list until the event.
 
@@ -61,6 +64,16 @@ Most to-do apps treat every task the same. TMBO is built around three ideas:
 - **With an account:** data syncs across phone, laptop and tablet in real time.
 - Creating an account later **keeps all your data**.
 - **Offline-first:** changes save to the device instantly and sync when you're back online.
+
+### 🙋 Profile, sharing & feedback (v1.1)
+- **Profile**: email, password reset, lifetime stats (tasks created and completed, completion rate by tier, events, focus time, streaks) and photo storage.
+- **Share TMBO** with family and friends through the share sheet, a copy link or a QR code.
+- **Feedback** form, plus a one-time prompt after a week. Feedback is saved in Supabase and pushed to the developer's phone.
+- **What's new** after each update, and a banner when a newer version is out.
+
+### 📲 Installing
+- One-tap install on Android and computers; step-by-step help on iPhone; "open in your browser" help for links opened inside other apps.
+- Home Screen shortcuts (Add task, Add event, Study, Today) and iPhone launch screens.
 
 ### 🔒 App lock
 - Lock TMBO with a **PIN, pattern or password**. It locks right away or after 1, 5 or 15 minutes away.
@@ -139,7 +152,9 @@ It records each one in `sent_reminders` so nothing is sent twice, then delivers 
 | `custom_quotes` | Quotes users write themselves |
 | `study_sessions` | Completed focus sessions |
 | `push_subscriptions` | One row per device that allowed notifications |
-| `sent_reminders` | Keys of reminders already delivered (server-only) |
+| `sent_reminders` | Keys of reminders (and release announcements) already delivered (server-only) |
+| `task_photos` | One row per photo on a task or event: owner, task/event, file path, size (for the 25 MB meter) |
+| `feedback` | Feedback from users, with or without an account (readable only by the developer) |
 
 The full schema, security rules, triggers and storage policies are in [`supabase/schema.sql`](supabase/schema.sql).
 
@@ -152,17 +167,22 @@ tmbo/
 ├── js/
 │   ├── app.js                  UI, tasks, events, timer, reminders, app lock
 │   ├── cloud.js                Supabase client, row mapping, sync queue, push, photos
-│   └── config.js               Your Supabase URL/key and VAPID public key
+│   ├── config.js               Your Supabase URL/key, VAPID public key, version and release notes
+│   └── vendor/qrcode.js        QR code generator for "Share TMBO" (MIT)
 ├── sw.js                       Service worker: offline cache + push notifications
-├── manifest.webmanifest        Install settings (name, icons, colors)
-├── icons/                      App icons
+├── manifest.webmanifest        Install settings (name, icons, shortcuts, screenshots)
+├── icons/                      App icons, shortcut icons, iPhone launch screens
 ├── supabase/
 │   ├── schema.sql              Tables, Row Level Security, triggers, storage
+│   ├── migrations/             Database updates per release (run in order)
 │   ├── cron.sql                Schedules the reminder function
-│   └── functions/send-reminders/index.ts   Edge Function that sends Web Push
+│   ├── feedback-alert.sql      Pushes new feedback to the developer's phone
+│   ├── announce-release.sql    Announces a new version to all users
+│   └── functions/              Edge Functions: send-reminders, notify-feedback, announce-release
 ├── tools/generate-vapid-keys.html          In-browser generator for push keys
 ├── netlify.toml                Hosting config (no build step)
 ├── docs/screenshots/           Images used in this README
+├── CHANGELOG.md                What changed in each version
 └── SETUP.md                    Step-by-step setup guide
 ```
 
@@ -182,7 +202,8 @@ python3 -m http.server 8080
 
 - **Accounts are optional.** Without one, no data leaves the device.
 - With an account, **Row Level Security** means each user can only read and write their own rows, even though the app talks to the database directly.
-- Home-screen photos are stored in a **private** bucket, in a folder only that user can access.
+- Home-screen and task photos are stored in **private** buckets (encrypted at rest), in a folder only that user can access, shown through short-lived signed links.
+- Feedback can be sent by anyone but read only by the developer.
 - The app lock secret is never stored or sent. Only a salted PBKDF2-SHA-256 hash is kept on the device.
 - No analytics or ads, and no third-party trackers.
 
@@ -193,6 +214,8 @@ python3 -m http.server 8080
 - [ ] Face ID unlock with passkeys (WebAuthn)
 - [ ] Weekly insights: completion rate by tier, focus minutes by subject
 - [ ] Import from a backup file; delete an account from inside the app
+- [ ] Due-by deadlines with a countdown bar, and reminders at any future date and time
+- [ ] Study timer upgrade (cycles, objectives, alarm sounds) and Immersive study mode
 
 ## Author
 
