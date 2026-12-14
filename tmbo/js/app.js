@@ -4,16 +4,25 @@
 //  Data is always saved on the device first. When signed in, every change
 //  is also sent to Supabase through the sync queue in cloud.js.
 // =====================================================================
-import { APP_VERSION } from './config.js';
+import * as CONFIG from './config.js';
 import * as cloud from './cloud.js';
 
+const APP_VERSION = CONFIG.APP_VERSION || '0.0.0';
+const RELEASE_NOTES = (Array.isArray(CONFIG.RELEASE_NOTES) ? CONFIG.RELEASE_NOTES : []).map(String).filter(Boolean);
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID()
   : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => { const r = (Math.random() * 16) | 0; return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16); }));
+// Some embedded previews block URL changes; never let that stop the app.
+const setUrl = (url) => { try { history.replaceState(null, '', url); } catch { /* not allowed here */ } };
 const shake = (el) => { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); };
-const LS = {
+const MEM = new Map();
+const LS = globalThis.TMBO_TEST ? {
+  get(k, d) { return MEM.has(k) ? JSON.parse(MEM.get(k)) : d; },
+  set(k, v) { MEM.set(k, JSON.stringify(v)); return true; },
+  del(k) { MEM.delete(k); },
+} : {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
   del(k) { try { localStorage.removeItem(k); } catch { /* ignore */ } },
@@ -43,6 +52,12 @@ const IC = {
   bell: sv('<path d="M6 8a6 6 0 0112 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 20a2 2 0 003.4 0"/>'),
   image: sv('<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>'),
   flag: sv('<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>'),
+  checklist: sv('<rect x="3.5" y="4" width="5" height="5" rx="1.2"/><path d="M4.8 6.6l1.1 1.1 1.9-2.1"/><path d="M11.5 6.5h9M11.5 12h9M11.5 17.5h9"/><rect x="3.5" y="15" width="5" height="5" rx="1.2"/>'),
+  link: sv('<path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1.2 1.2"/><path d="M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1.2-1.2"/>'),
+  eye: sv('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
+  eyeoff: sv('<path d="M3 3l18 18"/><path d="M10.6 5.1A10.8 10.8 0 0112 5c6.4 0 10 7 10 7a17.4 17.4 0 01-3.2 4.2M6.6 6.6C3.8 8.5 2 12 2 12s3.6 7 10 7c1.7 0 3.2-.5 4.5-1.2"/><path d="M9.9 9.9a3 3 0 004.2 4.2"/>'),
+  user: sv('<circle cx="12" cy="8.5" r="4"/><path d="M4 21c1.4-4 4.5-6 8-6s6.6 2 8 6"/>'),
+  star: '<svg viewBox="0 0 24 24"><path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z" fill="currentColor"/></svg>',
   share: sv('<path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 12v7a2 2 0 002 2h10a2 2 0 002-2v-7"/>'),
 };
 
@@ -65,7 +80,7 @@ const TEXT_SIZES = [14, 16, 18, 20];
 const ACCENTS = ['#4f46e5', '#2563eb', '#0d9488', '#16a34a', '#ea580c', '#db2777', '#7c3aed', '#334155'];
 const DEFAULT_TIERS = ['Must do', 'Should do', 'Could do', 'Nice to have'];
 const REPEAT_LABEL = { once: 'One-time', daily: 'Every day', weekdays: 'Weekdays', custom: 'Custom' };
-const TYPE_LABEL = { test: 'Test / exam', interview: 'Interview', deadline: 'Deadline', other: 'Event' };
+const TYPE_LABEL = { other: 'Event', test: 'Test / exam', interview: 'Interview', deadline: 'Deadline' };
 const REMIND_OPTS = [{ v: 14, l: '2 weeks before' }, { v: 7, l: '1 week before' }, { v: 3, l: '3 days before' }, { v: 1, l: '1 day before' }, { v: 0, l: 'Day of' }];
 const QUOTES = [
   { id: 'q0', text: 'There Must Be Order.', author: '' },
@@ -92,13 +107,21 @@ const PALETTES = {
   gold: { l: 'Onyx & gold', bg1: '#0c0c0c', bg2: '#2e2a22', l1: '#3a3326', l2: '#26211a', l3: '#15120d', sun: '#d4af37' },
   accent: { l: 'Match app color' },
 };
+const QUOTE_COLORS = [
+  { c: '#ffffff', l: 'White' }, { c: '#fff4d6', l: 'Cream' }, { c: '#f5c26b', l: 'Gold' }, { c: '#ff9f8a', l: 'Coral' },
+  { c: '#9fd8ff', l: 'Sky' }, { c: '#a7f0c8', l: 'Mint' }, { c: '#d9c2ff', l: 'Lavender' }, { c: '#111111', l: 'Black' },
+];
+const quoteColor = () => (/^#[0-9a-f]{6}$/i.test(state.home.quoteColor || '') ? state.home.quoteColor : '#ffffff');
+// Dark quote colors get a light glow instead of a dark shadow so they stay readable
+const isDarkColor = (hex) => { const n = parseInt(hex.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) < 110; };
+const quoteStyle = () => { const c = quoteColor(); return `color:${c};${isDarkColor(c) ? 'text-shadow:0 1px 10px rgba(255,255,255,.55)' : ''}`; };
 const FONTS = [{ v: 'bold', l: 'Bold' }, { v: 'classic', l: 'Classic' }, { v: 'modern', l: 'Modern' }];
 
 /* ================= STATE ================= */
 const defaultData = () => ({
   tasks: [], events: [], sessions: [], customQuotes: [],
   profile: { name: '' },
-  home: { scene: 'summit', palette: 'midnight', font: 'bold', photo: null, photoPath: null, quoteId: 'q0', randomOnOpen: false },
+  home: { scene: 'summit', palette: 'midnight', font: 'bold', photo: null, photoPath: null, quoteId: 'q0', randomOnOpen: false, quoteColor: '#ffffff' },
   notif: { enabled: false, time: '09:00', summary: true },
   settings: { accent: ACCENTS[0], mode: 'system', textSize: 1, template: 'classic', tierLabels: [...DEFAULT_TIERS], defaultCarry: true, showDone: true },
 });
@@ -182,12 +205,20 @@ function rollover() {
   return moved;
 }
 const repeatText = (t) => (t.repeat === 'custom' ? (t.days || []).slice().sort((a, b) => a - b).map((d) => DOW[d].slice(0, 2)).join(' ') : REPEAT_LABEL[t.repeat]);
-const newTask = (o) => ({ id: uuid(), notes: '', days: [], completions: {}, done: false, doneOn: null, carried: 0, carryOver: false, remindAt: '', until: null, eventId: null, createdAt: Date.now(), ...o, originalDate: o.originalDate || o.date });
+const newTask = (o) => ({ id: uuid(), notes: '', days: [], completions: {}, checklist: [], checkDays: {}, links: [], photos: [], done: false, doneOn: null, carried: 0, carryOver: false, remindAt: '', until: null, eventId: null, createdAt: Date.now(), ...o, originalDate: o.originalDate || o.date });
 
 /* ================= EVENTS ================= */
+// Multi-day events: `date` is the start, `endDate` the last day (same as start for one-day events)
+const evEnd = (ev) => (ev.endDate && ev.endDate > ev.date ? ev.endDate : ev.date);
+const isMultiDay = (ev) => evEnd(ev) > ev.date;
+const evLength = (ev) => diffDays(ev.date, evEnd(ev)) + 1;
+const EVENT_COLORS = ['#7c3aed', '#0d9488', '#e5484d', '#2563eb', '#f0801a', '#db2777', '#16a34a', '#ca8a04'];
+const evColor = (ev) => (/^#[0-9a-f]{6}$/i.test(ev.color || '') ? ev.color : EVENT_COLORS[0]);
 const daysUntil = (ev) => diffDays(today(), ev.date);
-const upcomingEvents = () => state.events.filter((e) => daysUntil(e) >= 0).sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
-const eventsOn = (k) => state.events.filter((e) => e.date === k);
+const isOngoing = (ev) => ev.date <= today() && today() <= evEnd(ev);
+const upcomingEvents = () => state.events.filter((e) => evEnd(e) >= today()).sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
+const eventsOn = (k) => state.events.filter((e) => e.date <= k && k <= evEnd(e));
+const fmtRange = (ev) => (isMultiDay(ev) ? `${fmtShort(ev.date)} – ${fmtShort(evEnd(ev))}` : fmtDay(ev.date));
 function syncPrepTask(ev) {
   let t = ev.prepTaskId && findTask(ev.prepTaskId);
   const lastDay = addDays(ev.date, -1);
@@ -249,7 +280,7 @@ const heroBg = () => (state.home.scene === 'photo' && state.home.photo ? `<img s
 function heroHTML(actions) {
   const h = state.home, q = currentQuote();
   return `<div class="hero" data-font="${h.font}"><div class="hero-bg">${heroBg()}</div><div class="hero-shade"></div><div class="hero-badge">TMBO</div>
-    <div class="hero-content"><div class="hero-quote" style="font-size:${qSize(q.text)}">${esc(q.text)}</div>${q.author ? `<div class="hero-author">— ${esc(q.author)}</div>` : ''}</div>
+    <div class="hero-content"><div class="hero-quote" style="font-size:${qSize(q.text)};${quoteStyle()}">${esc(q.text)}</div>${q.author ? `<div class="hero-author" style="${quoteStyle()}">— ${esc(q.author)}</div>` : ''}</div>
     ${actions ? `<div class="hero-actions"><button id="heroShuffle" aria-label="Random quote">${IC.shuffle}</button><button id="heroCustomize" aria-label="Customize home">${IC.brush}</button></div>` : ''}</div>`;
 }
 function randomQuote(rerender) {
@@ -262,29 +293,23 @@ function randomQuote(rerender) {
 
 /* ================= INSTALL HINT ================= */
 const isStandalone = () => window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
-const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const forcedPlatform = () => globalThis.TMBO_FORCE_PLATFORM;   // test build only
+const isIOS = () => (forcedPlatform() ? ['ios', 'inapp-ios'].includes(forcedPlatform()) : /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 let installPrompt = null;
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; renderAll(); });
-function installHTML(dismissible) {
-  if (isStandalone()) return '';
-  if (isIOS()) return `<div class="installcard">${IC.share}<div style="flex:1"><b>Install TMBO on your iPhone</b>In Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>. You'll need this for notifications.</div>${dismissible ? '<button data-dismiss-install aria-label="Dismiss">×</button>' : ''}</div>`;
-  if (installPrompt) return `<div class="installcard">${IC.share}<div style="flex:1"><b>Install TMBO</b>Add it to your device like an app.<br><button class="linkbtn" data-install>Install now</button></div>${dismissible ? '<button data-dismiss-install aria-label="Dismiss">×</button>' : ''}</div>`;
-  return '';
-}
-
 /* ================= HOME ================= */
 function renderHome() {
   const td = today(), name = state.profile.name.trim();
   const hr = new Date().getHours();
   $('#greet').innerHTML = `<h2>${hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening'}${name ? `, ${esc(name)}` : ''}</h2><p>${fmtLong(td)}</p>`;
-  $('#installSlot').innerHTML = device.installDismissed ? '' : installHTML(true);
+  $('#installSlot').innerHTML = feedbackDue() ? feedbackCardHTML() : '';
   $('#heroSlot').innerHTML = heroHTML(true);
   const all = tasksFor(td), top = byTier(all).slice(0, 3), L = state.settings.tierLabels;
   const topDone = top.filter((t) => isDone(t, td)).length;
   $('#top3').innerHTML = `<div class="card-h"><b>Today’s Top 3</b><small>${top.length ? `${topDone} of ${top.length} done` : 'by priority'}</small></div>` +
     (top.length ? top.map((t, i) => `<div class="top3-item${isDone(t, td) ? ' done' : ''}" data-tier="${t.tier}" data-id="${t.id}">
         <span class="rank">${i + 1}</span>
-        <div class="body" data-act="edit"><div class="title">${esc(t.title)}</div><div class="meta"><span class="chip tier">T${t.tier} · ${esc(L[t.tier - 1])}</span>${t.remindAt ? `<span class="chip">${IC.bell}${fmtTime(t.remindAt)}</span>` : ''}</div></div>
+        <div class="body" data-act="edit"><div class="title">${esc(t.title)}</div><div class="meta"><span class="chip tier">T${t.tier} · ${esc(L[t.tier - 1])}</span>${t.remindAt ? `<span class="chip">${IC.bell}${fmtTime(t.remindAt)}</span>` : ''}${addonChips(t, td).join('')}</div></div>
         <button class="check" data-act="toggle" aria-label="Mark done">${IC.check}</button></div>`).join('')
       : `<div class="empty" style="padding:18px 8px 22px;border-top:1px solid var(--border)"><b>No tasks for today yet</b>Tap + to add your first one.</div>`) +
     `<button class="link" id="seeAll">See all ${all.length} task${all.length === 1 ? '' : 's'} for today →</button>`;
@@ -297,18 +322,26 @@ function renderHome() {
 }
 function countdownHTML(ev) {
   const n = daysUntil(ev);
+  if (isMultiDay(ev) && isOngoing(ev)) return `<div class="ev-count now"><b>Day ${diffDays(ev.date, today()) + 1}</b><span>of ${evLength(ev)}</span></div>`;
   return n === 0 ? '<div class="ev-count now"><b>Today</b></div>' : `<div class="ev-count"><b>${n}</b><span>day${n > 1 ? 's' : ''}</span></div>`;
 }
 function eventCard(ev) {
   const next = nextReminderFor(ev);
   return `<div class="event" data-type="${ev.type}" data-eid="${ev.id}">${countdownHTML(ev)}
     <div class="ev-body" data-act="edit-ev"><div class="title">${esc(ev.title)}</div>
-    <div class="meta"><span class="chip ev">${TYPE_LABEL[ev.type]}</span><span class="chip">${fmtDay(ev.date)}${ev.time ? ' · ' + fmtTime(ev.time) : ''}</span>${ev.prep ? '<span class="chip ok">Daily prep on</span>' : ''}</div>
+    <div class="meta"><span class="chip ev">${TYPE_LABEL[ev.type]}</span><span class="chip">${isMultiDay(ev) ? `<i class="evswatch" style="background:${evColor(ev)}"></i>` : ''}${fmtRange(ev)}${ev.time ? ' · ' + fmtTime(ev.time) : ''}</span>${ev.prep ? '<span class="chip ok">Daily prep on</span>' : ''}${addonChips(ev, today()).join('')}</div>
     <small>${state.notif.enabled ? (next ? `Next reminder: ${next}` : 'No more reminders scheduled') : 'Reminders are off. Turn them on in Settings.'}</small></div>
     <button class="more" data-act="edit-ev" aria-label="Edit event">${IC.dots}</button></div>`;
 }
 
 /* ================= TO-DO ================= */
+function addonChips(t, k) {
+  const out = [], c = checklistCount(t, k);
+  if (c.n) out.push(`<span class="chip${c.done === c.n ? ' ok' : ''}">${IC.checklist}${c.done}/${c.n}</span>`);
+  if (t.photos?.length) out.push(`<span class="chip">${IC.image}${t.photos.length}</span>`);
+  if (t.links?.length) out.push(`<span class="chip">${IC.link}${t.links.length}</span>`);
+  return out;
+}
 function relLabel(k) {
   const td = today();
   if (k === td) return 'Today'; if (k === addDays(td, 1)) return 'Tomorrow'; if (k === addDays(td, -1)) return 'Yesterday';
@@ -336,6 +369,7 @@ function taskHTML(t, k) {
   }
   if (t.eventId) { const ev = state.events.find((e) => e.id === t.eventId); if (ev) { const n = diffDays(k, ev.date); chips.push(`<span class="chip ev" data-type="${ev.type}">${IC.flag}${n <= 0 ? 'Event today' : `${n} day${n > 1 ? 's' : ''} to go`}</span>`); } }
   if (t.remindAt) chips.push(`<span class="chip">${IC.bell}${fmtTime(t.remindAt)}</span>`);
+  chips.push(...addonChips(t, k));
   return `<div class="task${d ? ' done' : ''}" data-tier="${t.tier}" data-id="${t.id}">
     <button class="check" data-act="toggle" aria-label="${d ? 'Mark not done' : 'Mark done'}">${IC.check}</button>
     <div class="body" data-act="edit"><div class="title">${esc(t.title)}</div>${t.notes ? `<div class="tnotes">${esc(t.notes)}</div>` : ''}<div class="meta">${chips.join('')}</div></div>
@@ -368,23 +402,28 @@ function toggleTask(id, k = state.selected) {
   if (t.repeat === 'once') { t.done = !t.done; t.doneOn = t.done ? k : null; Store.saveTask(t); }
   else { t.completions ||= {}; const on = !t.completions[k]; if (on) t.completions[k] = true; else delete t.completions[k]; Store.setCompletion(t.id, k, on); }
   renderAll();
+  if (t.repeat === 'once' && t.done && t.photos?.length && isAccount()) setTimeout(() => askRemovePhotos(t), 350);
 }
 
-/* ---------- Task sheet ---------- */
-let draft = null, editingId = null, deleteArmed = false;
+/* ---------- Task sheet (with checklist, photos and links) ---------- */
+let draft = null, editingId = null, deleteArmed = false, sheetDay = null;
+const deep = (v) => JSON.parse(JSON.stringify(v ?? null));
 function openSheet(task, dateKey) {
   editingId = task ? task.id : null; deleteArmed = false;
-  const d0 = dateKey || state.selected;
+  const d0 = dateKey || (state.tab === 'home' ? today() : state.selected);
+  sheetDay = d0;
   draft = task ? { ...task, days: [...(task.days || [])] }
-    : { title: '', notes: '', tier: 2, repeat: 'once', days: [fromKey(d0).getDay()], date: d0, carryOver: state.settings.defaultCarry, remindAt: '' };
+    : { id: uuid(), title: '', notes: '', tier: 2, repeat: 'once', days: [fromKey(d0).getDay()], date: d0, carryOver: state.settings.defaultCarry, remindAt: '' };
+  startAddons(draft, task, $('#taskForm'));
   $('#sheetTitle').textContent = task ? 'Edit task' : 'New task';
   $('#fTitle').value = draft.title; $('#fNotes').value = draft.notes || ''; $('#fDate').value = draft.date; $('#fRemind').value = draft.remindAt || '';
   $('#fDelete').hidden = !task; $('#fDelete').textContent = 'Delete';
   $('#fTier').innerHTML = state.settings.tierLabels.map((l, i) => `<button type="button" data-tier="${i + 1}" data-v="${i + 1}"><b>${i + 1}</b><span>${esc(l)}</span></button>`).join('');
   $('#fDays').innerHTML = DOW.map((d, i) => `<button type="button" data-v="${i}" aria-label="${d}">${d[0]}</button>`).join('');
-  syncSheet();
-  $('#sheetWrap').classList.add('open');
+  syncSheet(); renderAddons();
+  $('#sheetWrap').classList.add('open'); $('#taskForm').scrollTop = 0;
   if (!task) setTimeout(() => $('#fTitle').focus(), 60);
+  if (isAccount()) refreshStorage();
 }
 function syncSheet() {
   $$('#fTier button').forEach((b) => b.classList.toggle('on', +b.dataset.v === draft.tier));
@@ -394,68 +433,337 @@ function syncSheet() {
   const once = draft.repeat === 'once';
   $('#fDateLabel').textContent = once ? 'Date' : 'Starts on';
   $('#fCarry').disabled = !once; $('#fCarry').checked = once && !!draft.carryOver;
-  $('#carryHint').textContent = once ? 'Moves to the next day automatically until it’s done.' : 'Repeating tasks reset each day, so carry-over doesn’t apply.';
+  $('#carryHint').textContent = once ? 'Moves to the next day automatically, with its checklist, photos and links.' : 'Repeating tasks reset each day, so carry-over doesn’t apply.';
 }
-function closeSheet() { $('#sheetWrap').classList.remove('open'); draft = null; }
+
+// ----- checklist helpers (one-time: ticks stay; repeating: ticks reset each day)
+const isRepeating = (o) => !!o.repeat && o.repeat !== 'once';
+const checkedIds = (t, k) => (!isRepeating(t) ? (t.checklist || []).filter((i) => i.done).map((i) => i.id) : (t.checkDays?.[k] || []));
+const checklistCount = (t, k) => { const ids = new Set(checkedIds(t, k)); const n = (t.checklist || []).length; return { done: (t.checklist || []).filter((i) => ids.has(i.id)).length, n }; };
+function toggleCheckItem(obj, itemId, k) {
+  if (!isRepeating(obj)) { const it = obj.checklist.find((i) => i.id === itemId); if (it) it.done = !it.done; }
+  else {
+    const cur = new Set(obj.checkDays[k] || []); cur.has(itemId) ? cur.delete(itemId) : cur.add(itemId);
+    obj.checkDays[k] = [...cur]; if (!obj.checkDays[k].length) delete obj.checkDays[k];
+    Object.keys(obj.checkDays).forEach((d) => { if (d < addDays(today(), -60)) delete obj.checkDays[d]; }); // keep it small
+  }
+}
+// ----- links
+function normalizeUrl(raw) {
+  let u = String(raw || '').trim(); if (!u) return null;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) u = 'https://' + u;
+  try { const x = new URL(u); if (!/^https?:$/.test(x.protocol) || !x.hostname.includes('.')) return null; return x.href; } catch { return null; }
+}
+const linkHost = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } };
+// ----- photos
+const MB = (b) => (b / 1048576).toFixed(b >= 10485760 ? 0 : 1);
+const fmtSize = (b) => (b < 1048576 ? `${Math.max(b ? 1 : 0, Math.round(b / 1024))} KB` : `${MB(b)} MB`);
+let storageBytes = 0;
+async function refreshStorage() {
+  if (!isAccount()) return;
+  try { storageBytes = await cloud.storageUsed(session.db); } catch (e) { console.warn('TMBO: storage check failed', e); }
+  if (ao) renderPhotoSec();
+  if (state.tab === 'profile') renderProfile();
+}
+function compressImage(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onerror = () => reject(new Error('Could not read that photo'));
+    r.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('That file isn’t a photo TMBO can read'));
+      img.onload = () => {
+        const s = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+        c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        const dataUrl = c.toDataURL('image/jpeg', 0.8);
+        resolve({ id: uuid(), dataUrl, w: c.width, h: c.height, bytes: Math.round((dataUrl.length - 23) * 0.75) });
+      };
+      img.src = r.result;
+    };
+    r.readAsDataURL(file);
+  });
+}
+async function setPhotoSrc(img, p) {
+  if (p.dataUrl) { img.src = p.dataUrl; return; }
+  try { img.src = await cloud.photoUrl(session.db, p.path); } catch { img.alt = 'Photo unavailable offline'; }
+}
+function openPhotoViewer(src) {
+  const el = document.createElement('div'); el.className = 'lightbox';
+  el.innerHTML = `<img alt="Task photo"><button aria-label="Close">${IC.x}</button>`;
+  const img = $('img', el);
+  if (typeof src === 'string') img.src = src; else setPhotoSrc(img, src);
+  el.onclick = () => el.remove();
+  document.body.appendChild(el);
+}
+
+// ----- Shared add-on panel (checklist, photos, links) for tasks AND events.
+//  `ao` is the task or event being edited; `aoRoot` is the sheet showing it.
+let ao = null, aoRoot = null;
+const q = (sel) => $(sel, aoRoot);
+const aoNoun = () => (ao?.kind === 'event' ? 'event' : 'task');
+function addonsMarkup() {
+  return `<div class="addons">
+      <button type="button" class="addon" data-addon="check">${IC.checklist}Checklist<em data-cnt="check"></em></button>
+      <button type="button" class="addon" data-addon="photo">${IC.image}Photo<em data-cnt="photo"></em></button>
+      <button type="button" class="addon" data-addon="link">${IC.link}Link<em data-cnt="link"></em></button>
+    </div>
+    <div class="addsec" data-sec="check" hidden></div>
+    <div class="addsec" data-sec="photo" hidden></div>
+    <div class="addsec" data-sec="link" hidden></div>
+    <input type="file" data-pfile accept="image/*" multiple hidden>`;
+}
+// Copies the add-on data of a task/event into an editable draft
+function startAddons(target, obj, root) {
+  target.checklist = deep(obj?.checklist) || [];
+  target.checkDays = deep(obj?.checkDays) || {};
+  target.links = deep(obj?.links) || [];
+  target.photos = [...(obj?.photos || [])];
+  target.newPhotos = []; target.removedPhotos = [];
+  target.open = { check: target.checklist.length > 0, photo: target.photos.length > 0, link: target.links.length > 0 };
+  ao = target; aoRoot = root;
+}
+function renderAddons() {
+  if (!ao || !aoRoot) return;
+  const c = checklistCount(ao, sheetDay);
+  q('[data-cnt="check"]').textContent = c.n ? ` ${c.done}/${c.n}` : '';
+  const pc = ao.photos.length + ao.newPhotos.length; q('[data-cnt="photo"]').textContent = pc ? ` ${pc}` : '';
+  q('[data-cnt="link"]').textContent = ao.links.length ? ` ${ao.links.length}` : '';
+  $$('.addon', aoRoot).forEach((b) => b.classList.toggle('on', !!ao.open[b.dataset.addon]));
+  ['check', 'photo', 'link'].forEach((k) => { q(`[data-sec="${k}"]`).hidden = !ao.open[k]; });
+  if (ao.open.check) renderCheckSec();
+  if (ao.open.photo) renderPhotoSec();
+  if (ao.open.link) renderLinkSec();
+}
+function renderCheckSec() {
+  const ids = new Set(checkedIds(ao, sheetDay)), rep = isRepeating(ao);
+  q('[data-sec="check"]').innerHTML = `<div class="sechead"><b>Checklist</b><small>${rep ? `Ticks reset each day · ${esc(relLabel(sheetDay))}` : 'Tap a box to tick it off'}</small></div>
+    <div class="cl">${ao.checklist.map((it) => `<div class="clitem${ids.has(it.id) ? ' on' : ''}" data-id="${it.id}"><button type="button" class="clbox" data-cl="toggle" aria-label="Tick off">${IC.check}</button><input class="clinput" data-cl="text" value="${esc(it.text)}" maxlength="120" aria-label="Checklist item"><button type="button" class="iconx" data-cl="del" aria-label="Remove item">${IC.x}</button></div>`).join('')}</div>
+    <div class="cladd"><input class="txt" data-clnew placeholder="${ao.checklist.length ? 'Add another item' : 'Add the first item'}" maxlength="120" enterkeyhint="done"><button type="button" class="btn ghost" data-cladd>Add</button></div>`;
+}
+function renderPhotoSec() {
+  const sec = q('[data-sec="photo"]'); if (!sec || sec.hidden) return;
+  if (!isAccount()) {
+    sec.innerHTML = `<div class="sechead"><b>Photos</b></div><p class="hint" style="margin:0 0 10px">Photos are saved to your account so you can see them on all your devices. Create a free account to add photos.</p><button type="button" class="btn primary" data-acctx="signup">Create a free account</button>`;
+    return;
+  }
+  const staged = ao.newPhotos.reduce((a, p) => a + p.bytes, 0), freed = ao.removedPhotos.reduce((a, p) => a + (p.bytes || 0), 0);
+  const used = Math.max(0, storageBytes + staged - freed), pct = Math.min(100, (used / cloud.PHOTO_QUOTA) * 100);
+  const all = [...ao.photos.map((p) => ({ ...p, kind: 'saved' })), ...ao.newPhotos.map((p) => ({ ...p, kind: 'new' }))];
+  const full = all.length >= 5;
+  const pastEvent = ao.kind === 'event' && ao.date && evEnd(ao) < today() && ao.photos.length;
+  sec.innerHTML = `<div class="sechead"><b>Photos</b><small>Up to 5 per ${aoNoun()}</small></div>
+    ${pastEvent ? `<div class="notice" style="justify-content:space-between">This event has passed. Free up space?<button type="button" class="smallbtn" data-pclear>Remove photos</button></div>` : ''}
+    <div class="pgrid">${all.map((p) => `<div class="pthumb" data-pid="${p.id}"><img alt="Photo" data-ph="${p.id}"><button type="button" class="iconx" data-pdel="${p.id}" aria-label="Remove photo">${IC.x}</button>${p.kind === 'new' ? '<span class="pnew">New</span>' : ''}</div>`).join('')}
+    ${full ? '' : `<button type="button" class="padd" data-padd ${navigator.onLine ? '' : 'disabled'}>${IC.plus}<span>${navigator.onLine ? 'Add photo' : 'Offline'}</span></button>`}</div>
+    <div class="meter"><div class="bar"><i style="width:${pct}%" class="${pct > 90 ? 'hot' : ''}"></i></div><small><b>${fmtSize(used)}</b> of 25 MB used${staged ? ` · includes ${fmtSize(staged)} not saved yet` : ''}</small></div>
+    <p class="hint" style="margin:6px 0 0">Stored privately and encrypted. Only you can see them, on any device signed in to your account.</p>`;
+  all.forEach((p) => { const img = $(`img[data-ph="${p.id}"]`, sec); if (img) setPhotoSrc(img, p); });
+}
+function renderLinkSec() {
+  q('[data-sec="link"]').innerHTML = `<div class="sechead"><b>Links</b><small>Tap a link to open it in your browser</small></div>
+    <div class="lnlist">${ao.links.map((l) => `<div class="lnitem"><span class="lnicon">${IC.link}</span><a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.label || linkHost(l.url))}<small>${esc(linkHost(l.url))}</small></a><button type="button" class="iconx" data-ldel="${l.id}" aria-label="Remove link">${IC.x}</button></div>`).join('')}</div>
+    <div class="lnadd"><input class="txt" data-lnurl type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste a link (e.g., docs.google.com/…)"><input class="txt" data-lnlabel maxlength="60" placeholder="Label (optional)"><button type="button" class="btn ghost" data-lnadd>Add link</button></div><div class="formerr" data-lnerr></div>`;
+}
+function addCheckItem() {
+  const inp = q('[data-clnew]'), text = inp?.value.trim(); if (!text) return;
+  if (ao.checklist.length >= 30) { toast('A checklist can have up to 30 items'); return; }
+  ao.checklist.push({ id: uuid(), text, done: false }); renderAddons();
+  setTimeout(() => q('[data-clnew]')?.focus(), 20);
+}
+function addLink() {
+  const url = normalizeUrl(q('[data-lnurl]').value);
+  if (!url) { q('[data-lnerr]').textContent = 'That doesn’t look like a web address. Try something like example.com/page.'; return; }
+  if (ao.links.length >= 10) { q('[data-lnerr]').textContent = `A ${aoNoun()} can have up to 10 links.`; return; }
+  ao.links.push({ id: uuid(), url, label: q('[data-lnlabel]').value.trim() }); renderAddons();
+}
+async function addPhotos(files) {
+  for (const f of files) {
+    if (ao.photos.length + ao.newPhotos.length >= 5) { toast(`A ${aoNoun()} can have up to 5 photos`); break; }
+    try {
+      const p = await compressImage(f);
+      const staged = ao.newPhotos.reduce((a, x) => a + x.bytes, 0), freed = ao.removedPhotos.reduce((a, x) => a + (x.bytes || 0), 0);
+      if (storageBytes + staged - freed + p.bytes > cloud.PHOTO_QUOTA) { toast('Not enough space. Remove some photos to free up room (25 MB limit).'); break; }
+      ao.newPhotos.push(p);
+    } catch (e) { toast(e.message); }
+  }
+  renderAddons();
+}
+// Wires the add-on controls inside a sheet (task sheet once; event sheet each time it opens)
+function bindAddons(root) {
+  root.addEventListener('click', (e) => {
+    if (!ao || aoRoot !== root) return;
+    const b = e.target.closest('.addon');
+    if (b) {
+      const k = b.dataset.addon; ao.open[k] = !ao.open[k]; renderAddons();
+      if (ao.open[k]) setTimeout(() => { q(`[data-sec="${k}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); if (k === 'check') q('[data-clnew]')?.focus(); if (k === 'link') q('[data-lnurl]')?.focus(); }, 30);
+      return;
+    }
+    if (e.target.closest('[data-cladd]')) { addCheckItem(); return; }
+    const cl = e.target.closest('[data-cl]');
+    if (cl && cl.dataset.cl !== 'text') {
+      const id = cl.closest('.clitem').dataset.id;
+      if (cl.dataset.cl === 'toggle') toggleCheckItem(ao, id, sheetDay);
+      else { ao.checklist = ao.checklist.filter((i) => i.id !== id); Object.keys(ao.checkDays).forEach((d) => { ao.checkDays[d] = ao.checkDays[d].filter((x) => x !== id); }); }
+      renderAddons(); return;
+    }
+    if (e.target.closest('[data-padd]')) { q('[data-pfile]').click(); return; }
+    if (e.target.closest('[data-pclear]')) { ao.removedPhotos.push(...ao.photos); ao.photos = []; renderAddons(); toast('Photos will be removed when you tap Save'); return; }
+    const del = e.target.closest('[data-pdel]');
+    if (del) {
+      const id = del.dataset.pdel, st = ao.newPhotos.find((p) => p.id === id);
+      if (st) ao.newPhotos = ao.newPhotos.filter((p) => p.id !== id);
+      else { const p = ao.photos.find((x) => x.id === id); ao.photos = ao.photos.filter((x) => x.id !== id); if (p) ao.removedPhotos.push(p); }
+      renderAddons(); return;
+    }
+    const th = e.target.closest('.pthumb img'); if (th) { openPhotoViewer(th.src); return; }
+    if (e.target.closest('[data-lnadd]')) { addLink(); return; }
+    const ld = e.target.closest('[data-ldel]'); if (ld) { ao.links = ao.links.filter((l) => l.id !== ld.dataset.ldel); renderAddons(); }
+  });
+  root.addEventListener('input', (e) => {
+    if (!ao || aoRoot !== root || e.target.dataset.cl !== 'text') return;
+    const it = ao.checklist.find((i) => i.id === e.target.closest('.clitem').dataset.id); if (it) it.text = e.target.value;
+  });
+  root.addEventListener('keydown', (e) => {
+    if (!ao || aoRoot !== root || e.key !== 'Enter' || e.target.tagName === 'TEXTAREA') return;
+    if (e.target.matches('[data-clnew]')) { e.preventDefault(); addCheckItem(); }
+    else if (e.target.matches('[data-lnurl],[data-lnlabel]')) { e.preventDefault(); addLink(); }
+    else if (e.target.classList.contains('clinput')) { e.preventDefault(); q('[data-clnew]')?.focus(); }
+  });
+  root.addEventListener('change', (e) => {
+    if (!ao || aoRoot !== root || !e.target.matches('[data-pfile]')) return;
+    const files = [...e.target.files]; e.target.value = ''; if (files.length) addPhotos(files);
+  });
+}
+// Uploads new photos / deletes removed ones for a saved task or event
+async function syncPhotos(kind, obj, add, remove) {
+  try {
+    if (remove.length) await cloud.deleteTaskPhotos(session.db, remove);
+    if (add.length) {
+      await session.queue?.flush();          // the task/event row must exist before its photos
+      for (let i = 0; i < add.length; i++) {
+        toast(`Saving photo ${i + 1} of ${add.length}…`);
+        const saved = await cloud.uploadTaskPhoto(session.db, session.user.id, kind === 'event' ? { eventId: obj.id } : { taskId: obj.id }, add[i]);
+        const live = kind === 'event' ? state.events.find((x) => x.id === obj.id) : findTask(obj.id);
+        if (live) live.photos = [...(live.photos || []), saved];
+      }
+    }
+    toast(add.length ? `Saved with ${add.length} photo${add.length > 1 ? 's' : ''}` : 'Photos removed');
+  } catch (e) { console.warn(e); toast('Some photos couldn’t be saved. Check your connection and try again.'); }
+  persist(); refreshStorage(); renderAll();
+}
+
+function closeSheet() { $('#sheetWrap').classList.remove('open'); if (ao === draft) { ao = null; aoRoot = null; } draft = null; }
 function saveSheet(e) {
-  e.preventDefault();
+  e?.preventDefault();
   const title = $('#fTitle').value.trim();
   if (!title) { toast('Give the task a name'); $('#fTitle').focus(); return; }
   if (draft.repeat === 'custom' && !draft.days.length) { toast('Pick at least one day'); return; }
+  if (q('[data-clnew]')?.value.trim()) addCheckItem();
   const date = $('#fDate').value || state.selected;
-  const fields = { title, notes: $('#fNotes').value.trim(), tier: draft.tier, repeat: draft.repeat, days: draft.repeat === 'custom' ? draft.days : [], carryOver: draft.repeat === 'once' && !!draft.carryOver, remindAt: $('#fRemind').value || '' };
+  const checklist = draft.checklist.filter((i) => i.text.trim());
+  const fields = { title, notes: $('#fNotes').value.trim(), tier: draft.tier, repeat: draft.repeat, days: draft.repeat === 'custom' ? draft.days : [], carryOver: draft.repeat === 'once' && !!draft.carryOver, remindAt: $('#fRemind').value || '', checklist, checkDays: draft.checkDays, links: draft.links };
   let t;
   if (editingId) { t = findTask(editingId); if (t.date !== date) { t.originalDate = date; t.carried = 0; } Object.assign(t, fields, { date }); }
-  else { t = newTask({ ...fields, date }); state.tasks.push(t); }
+  else { t = newTask({ ...fields, id: draft.id, date, photos: [] }); state.tasks.push(t); }
+  t.photos = draft.photos.filter((p) => !draft.removedPhotos.some((r) => r.id === p.id));
   Store.saveTask(t);
+  const newPhotos = draft.newPhotos, removed = draft.removedPhotos;
   const wasEdit = !!editingId; closeSheet(); renderAll();
-  if (fields.remindAt && !state.notif.enabled) toast('Saved. Turn on notifications in Settings to get the reminder.');
+  if (newPhotos.length || removed.length) syncPhotos('task', t, newPhotos, removed);
+  else if (fields.remindAt && !state.notif.enabled) toast('Saved. Turn on notifications in Settings to get the reminder.');
   else toast(wasEdit ? 'Task updated' : (occursOn(t, state.tab === 'home' ? today() : state.selected) ? 'Task added' : `Task added to ${fmtShort(date)}`));
+  if (!wasEdit) setTimeout(() => maybeShowInstall('first-task'), 1500);
 }
 function deleteFromSheet() {
   if (!deleteArmed) { deleteArmed = true; $('#fDelete').textContent = 'Tap again to delete'; return; }
   const t = findTask(editingId);
   if (t?.eventId) { const ev = state.events.find((e) => e.id === t.eventId); if (ev) { ev.prep = false; ev.prepTaskId = null; Store.saveEvent(ev); } }
+  if (t?.photos?.length && isAccount()) cloud.deleteTaskPhotos(session.db, t.photos).then(refreshStorage).catch(() => {});
   state.tasks = state.tasks.filter((x) => x.id !== editingId); Store.deleteTask(editingId);
   closeSheet(); renderAll(); toast('Task deleted');
+}
+function askRemovePhotos(t) {
+  const bytes = t.photos.reduce((a, p) => a + (p.bytes || 0), 0);
+  openPanel(`<h3>Task done. Remove its photos?</h3>
+    <p class="hint" style="margin:4px 0 12px">“${esc(t.title)}” has ${t.photos.length} photo${t.photos.length > 1 ? 's' : ''} (${fmtSize(bytes)}). Removing ${t.photos.length > 1 ? 'them' : 'it'} frees up space in your 25 MB.</p>
+    <div class="pgrid">${t.photos.map((p) => `<div class="pthumb"><img alt="Task photo" data-ph="${p.id}"></div>`).join('')}</div>
+    <div class="actions"><button type="button" class="btn ghost" id="rpKeep">Keep ${t.photos.length > 1 ? 'them' : 'it'}</button><button type="button" class="btn primary" id="rpRemove">Remove ${t.photos.length > 1 ? 'photos' : 'photo'}</button></div>`);
+  t.photos.forEach((p) => { const img = $(`#panel img[data-ph="${p.id}"]`); if (img) setPhotoSrc(img, p); });
+  $('#rpKeep').onclick = () => closePanel(false);
+  $('#rpRemove').onclick = async () => {
+    const photos = t.photos; t.photos = []; closePanel(false); renderAll(); persist();
+    try { await cloud.deleteTaskPhotos(session.db, photos); toast(`Freed up ${fmtSize(bytes)}`); } catch { t.photos = photos; toast('Couldn’t remove the photos. Try again when you’re online.'); }
+    refreshStorage(); renderAll();
+  };
 }
 
 /* ================= GENERIC PANEL ================= */
 let panelOnClose = null;
 function openPanel(html, onClose) {
   panelOnClose = onClose || null;
+  if (aoRoot && $('#panel').contains(aoRoot)) { ao = null; aoRoot = null; }
   $('#panel').innerHTML = '<div class="grabber"></div>' + html;
   $('#panelWrap').classList.add('open'); $('#panel').scrollTop = 0;
 }
 function closePanel(cancelled = true) {
   $('#panelWrap').classList.remove('open');
+  if (aoRoot && $('#panel').contains(aoRoot)) { ao = null; aoRoot = null; }
   const cb = panelOnClose; panelOnClose = null;
   if (cancelled && cb) cb();
 }
 
 /* ================= EVENTS ================= */
-function openEventSheet(ev) {
+function openEventSheet(ev, dateKey) {
   const isNew = !ev;
-  const d = ev ? { ...ev, remind: [...ev.remind] } : { title: '', type: 'test', date: addDays(today(), 7), time: '', notes: '', remind: [7, 3, 1, 0], prep: true };
+  const d = ev ? { ...ev, remind: [...ev.remind] } : { title: '', type: 'other', date: dateKey || state.selected || today(), time: '', notes: '', remind: [7, 3, 1, 0], prep: true };
+  d.kind = 'event'; sheetDay = d.date; d.endDate = evEnd(d); d.color = ev?.color || '';
   let armed = false;
   openPanel(`<h3>${isNew ? 'Add an event' : 'Edit event'}</h3>
     <p class="hint" style="margin:2px 0 0">Tests, interviews, deadlines. TMBO counts down and reminds you to prepare.</p>
-    <label class="f" for="eTitle">What’s coming up?</label><input class="txt" id="eTitle" maxlength="80" placeholder="e.g., Statistics midterm" value="${esc(d.title)}">
+    <label class="f" for="eTitle">What’s coming up?</label><input class="txt" id="eTitle" maxlength="80" placeholder="e.g., Statistics midterm or Mom’s birthday" value="${esc(d.title)}">
     <label class="f">Type</label><div class="seg" id="eType">${Object.keys(TYPE_LABEL).map((k) => `<button type="button" data-v="${k}">${k === 'test' ? 'Test' : TYPE_LABEL[k]}</button>`).join('')}</div>
-    <div class="two"><div><label class="f" for="eDate">Date</label><input class="txt" type="date" id="eDate" value="${d.date}"></div>
-    <div><label class="f" for="eTime">Time <span class="opt">(optional)</span></label><input class="txt" type="time" id="eTime" value="${d.time || ''}"></div></div>
+    <div class="two"><div><label class="f" for="eDate">Starts</label><input class="txt" type="date" id="eDate" value="${d.date}"></div>
+    <div><label class="f" for="eEnd">Ends</label><input class="txt" type="date" id="eEnd" value="${d.endDate}" min="${d.date}"></div></div>
+    <div id="eColorBox" hidden><label class="f">Color on the calendar</label><div class="swatches" id="eColor"></div><small class="hint" id="eColorHint" style="display:block;margin:6px 0 0"></small></div>
+    <label class="f" for="eTime">Time <span class="opt">(optional)</span></label><input class="txt" type="time" id="eTime" value="${d.time || ''}" style="max-width:50%">
     <label class="f" for="eNotes">Notes <span class="opt">(optional)</span></label><textarea class="txt" id="eNotes" rows="2" placeholder="Location, topics to cover, who you’re meeting…">${esc(d.notes || '')}</textarea>
+    <div id="eAddons">${addonsMarkup()}</div>
     <label class="f">Remind me to prepare</label><div class="pick" id="eRemind">${REMIND_OPTS.map((o) => `<button type="button" data-v="${o.v}">${o.l}</button>`).join('')}</div>
     <div class="row"><div><b>Add a daily prep task</b><small>Puts “Prepare: …” on your to-do list every day until the event.</small></div><label class="switch"><input type="checkbox" id="ePrep"><span></span></label></div>
     <div class="formerr" id="eErr"></div>
     <div class="actions">${isNew ? '' : '<button type="button" class="btn danger" id="eDelete">Delete</button>'}<button type="button" class="btn ghost" id="eCancel">Cancel</button><button type="button" class="btn primary" id="eSave">Save</button></div>`);
+  const paintRange = () => {
+    const multi = d.endDate > d.date;
+    $('#eColorBox').hidden = !multi;
+    if (!multi) return;
+    $('#eColor').innerHTML = EVENT_COLORS.map((c) => `<button type="button" class="sw${d.color === c ? ' on' : ''}" data-ec="${c}" style="background:${c}" aria-label="Event color"></button>`).join('')
+      + `<button type="button" class="sw rand${d.color ? '' : ' on'}" data-ec="" aria-label="Random color" title="Random">?</button>`;
+    $('#eColorHint').textContent = `${evLength(d)} days: ${fmtShort(d.date)} – ${fmtShort(d.endDate)}. ${d.color ? 'This color shades every day of the event.' : 'TMBO will pick a color for you.'}`;
+  };
   const paint = () => {
+    paintRange();
     $$('#eType button').forEach((b) => b.classList.toggle('on', b.dataset.v === d.type));
     $$('#eRemind button').forEach((b) => b.classList.toggle('on', d.remind.includes(+b.dataset.v)));
     $('#ePrep').checked = d.prep;
   };
   paint();
+  startAddons(d, ev, $('#eAddons')); bindAddons($('#eAddons')); renderAddons();
+  if (isAccount()) refreshStorage();
   $('#eType').onclick = (e) => { const b = e.target.closest('button'); if (b) { d.type = b.dataset.v; paint(); } };
+  // Moving the start moves the end too (a one-day event stays one day)
+  $('#eDate').onchange = (e) => {
+    const v = e.target.value; if (!v) return;
+    const span = Math.max(0, diffDays(d.date, d.endDate));   // keep the event's length when the start moves
+    d.date = v; sheetDay = v; d.endDate = addDays(v, span);
+    $('#eEnd').min = v; $('#eEnd').value = d.endDate; $('#eErr').textContent = ''; paintRange();
+  };
+  $('#eEnd').onchange = (e) => {
+    const v = e.target.value || d.date;
+    if (v < d.date) { $('#eErr').textContent = 'The end date has to be after the start date.'; e.target.value = d.endDate; return; }
+    d.endDate = v; $('#eErr').textContent = ''; paintRange();
+  };
+  $('#eColor').onclick = (e) => { const b = e.target.closest('[data-ec]'); if (b) { d.color = b.dataset.ec; paintRange(); } };
   $('#eRemind').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; const v = +b.dataset.v; d.remind = d.remind.includes(v) ? d.remind.filter((x) => x !== v) : [...d.remind, v].sort((a, c) => c - a); paint(); };
   $('#ePrep').onchange = (e) => { d.prep = e.target.checked; };
   $('#eCancel').onclick = () => closePanel();
@@ -463,20 +771,30 @@ function openEventSheet(ev) {
     if (!armed) { armed = true; e.target.textContent = 'Tap again to delete'; return; }
     const cur = state.events.find((x) => x.id === ev.id);
     if (cur) { cur.prep = false; syncPrepTask(cur); }
+    if (cur?.photos?.length && isAccount()) cloud.deleteTaskPhotos(session.db, cur.photos).then(refreshStorage).catch(() => {});
     state.events = state.events.filter((x) => x.id !== ev.id); Store.deleteEvent(ev.id); closePanel(false); renderAll(); toast('Event deleted');
   };
   $('#eSave').onclick = () => {
-    const title = $('#eTitle').value.trim(), date = $('#eDate').value;
+    const title = $('#eTitle').value.trim(), date = $('#eDate').value, endDate = $('#eEnd').value || date;
     if (!title) { $('#eErr').textContent = 'Give the event a name.'; return; }
-    if (!date) { $('#eErr').textContent = 'Pick a date.'; return; }
-    const fields = { title, type: d.type, date, time: $('#eTime').value || '', notes: $('#eNotes').value.trim(), remind: d.remind, prep: d.prep };
+    if (!date) { $('#eErr').textContent = 'Pick a start date.'; return; }
+    if (endDate < date) { $('#eErr').textContent = 'The end date has to be after the start date.'; return; }
+    const multi = endDate > date;
+    const color = multi ? (d.color || EVENT_COLORS[Math.floor(Math.random() * EVENT_COLORS.length)]) : (d.color || null);
+    if (q('[data-clnew]')?.value.trim()) addCheckItem();
+    const fields = { title, type: d.type, date, endDate, color, time: $('#eTime').value || '', notes: $('#eNotes').value.trim(), remind: d.remind, prep: d.prep,
+      checklist: d.checklist.filter((i) => i.text.trim()), links: d.links };
     let cur;
     if (isNew) { cur = { id: uuid(), prepTaskId: null, ...fields }; state.events.push(cur); }
     else { cur = state.events.find((x) => x.id === ev.id); Object.assign(cur, fields); }
+    cur.photos = d.photos;
     Store.saveEvent(cur); syncPrepTask(cur); Store.saveEvent(cur);
+    const newPhotos = d.newPhotos, removed = d.removedPhotos;
     closePanel(false); renderAll();
+    if (newPhotos.length || removed.length) { syncPhotos('event', cur, newPhotos, removed); return; }
     const n = daysUntil(cur);
-    toast(n < 0 ? 'Saved (this date has passed)' : `${isNew ? 'Added' : 'Saved'}: ${n === 0 ? 'it’s today' : n + ' day' + (n > 1 ? 's' : '') + ' to go'}`);
+    if (multi && isOngoing(cur)) { toast(`${isNew ? 'Added' : 'Saved'}: happening now (${evLength(cur)} days)`); return; }
+    toast(evEnd(cur) < today() ? 'Saved (this date has passed)' : n < 0 ? 'Saved' : `${isNew ? 'Added' : 'Saved'}: ${n === 0 ? 'it’s today' : n + ' day' + (n > 1 ? 's' : '') + ' to go'}`);
   };
 }
 function renderEvents() {
@@ -494,14 +812,23 @@ function renderCalendar() {
   const start = addDays(state.calMonth, -first.getDay());
   let h = DOW.map((d) => `<div class="dow">${d[0]}</div>`).join('');
   for (let i = 0; i < 42; i++) {
-    const k = addDays(start, i), dd = fromKey(k), ts = sortTasks(tasksFor(k), k).filter((t) => !isDone(t, k)).slice(0, 3), ev = eventsOn(k)[0];
-    h += `<button class="day${dd.getMonth() !== first.getMonth() ? ' other' : ''}${k === td ? ' today' : ''}${k === sel ? ' sel' : ''}${ev ? ' hasev' : ''}" ${ev ? `data-type="${ev.type}"` : ''} data-k="${k}">${dd.getDate()}<span class="dots">${ts.map((t) => `<i data-tier="${t.tier}"></i>`).join('')}</span></button>`;
+    const k = addDays(start, i), dd = fromKey(k), ts = sortTasks(tasksFor(k), k).filter((t) => !isDone(t, k)).slice(0, 3);
+    const ev = state.events.find((e) => e.date === k && !isMultiDay(e));
+    // Multi-day events shade every day they cover (up to 3 stacked bands)
+    const spans = eventsOn(k).filter(isMultiDay).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 3);
+    let band = '', cls = '';
+    if (spans.length) {
+      const step = 100 / spans.length;
+      band = `--band:linear-gradient(to bottom,${spans.map((e, j) => `${evColor(e)}55 ${j * step}% ${(j + 1) * step}%`).join(',')})`;
+      cls = ' banded' + (spans.every((e) => e.date === k) || i % 7 === 0 ? ' bs' : '') + (spans.every((e) => evEnd(e) === k) || i % 7 === 6 ? ' be' : '');
+    }
+    h += `<button class="day${dd.getMonth() !== first.getMonth() ? ' other' : ''}${k === td ? ' today' : ''}${k === sel ? ' sel' : ''}${ev ? ' hasev' : ''}${cls}" ${ev ? `data-type="${ev.type}"` : ''} ${band ? `style="${band}"` : ''} data-k="${k}">${dd.getDate()}<span class="dots">${ts.map((t) => `<i data-tier="${t.tier}"></i>`).join('')}</span></button>`;
   }
   $('#cal').innerHTML = h;
   $('#agendaTitle').textContent = `${fmtLong(sel)} · ${relLabel(sel)}`;
   const evs = eventsOn(sel), list = sortTasks(tasksFor(sel), sel);
   const rows = [
-    ...evs.map((e) => `<div class="agenda-item" data-type="${e.type}"><i class="evdot"></i><span><b>${esc(e.title)}</b></span><small class="chip ev">${e.time ? fmtTime(e.time) : TYPE_LABEL[e.type]}</small></div>`),
+    ...evs.map((e) => `<div class="agenda-item" data-type="${e.type}"><i class="evdot" ${isMultiDay(e) ? `style="background:${evColor(e)}"` : ''}></i><span><b>${esc(e.title)}</b>${isMultiDay(e) ? `<small style="display:block;color:var(--muted)">Day ${diffDays(e.date, sel) + 1} of ${evLength(e)} · ${fmtRange(e)}</small>` : ''}</span><small class="chip ev">${e.time && e.date === sel ? fmtTime(e.time) : TYPE_LABEL[e.type]}</small></div>`),
     ...list.map((t) => `<div class="agenda-item${isDone(t, sel) ? ' done' : ''}" data-tier="${t.tier}"><i></i><span>${esc(t.title)}</span><small class="chip">T${t.tier}</small></div>`),
   ];
   $('#agenda').innerHTML = rows.length ? rows.join('') : '<div class="agenda-item"><span style="color:var(--muted)">Nothing planned.</span></div>';
@@ -759,6 +1086,7 @@ async function startAccount(user, { pendingName } = {}) {
   await migrateGuestData();
   if (session.hadCloudSettings) Store.saveSettings(); // refreshes the saved timezone for reminders
   subscribeRealtime();
+  refreshStorage();
   // Re-register this device for push if it was set up before
   if (state.notif.enabled && permNow() === 'granted' && cloud.pushSupported() && !device.push) subscribePushNow().catch(() => {});
 }
@@ -822,12 +1150,13 @@ function subscribeRealtime() {
   const filter = `user_id=eq.${session.user.id}`;
   let t; const kick = () => { clearTimeout(t); t = setTimeout(() => pull(), 800); };
   let ch = session.db.channel(`tmbo-${session.user.id}`);
-  ['tasks', 'task_completions', 'events', 'user_settings', 'custom_quotes'].forEach((table) => {
+  ['tasks', 'task_completions', 'events', 'user_settings', 'custom_quotes', 'task_photos'].forEach((table) => {
     ch = ch.on('postgres_changes', { event: '*', schema: 'public', table, filter }, kick);
   });
   session.channel = ch.subscribe();
 }
 function endAccountLocal() {
+  lifetimeStats = null; storageBytes = 0;
   session.queue?.stop();
   if (session.channel) { try { session.db.removeChannel(session.channel); } catch { /* ignore */ } }
   if (session.user) LS.del(`tmbo:acct:${session.user.id}`);
@@ -881,7 +1210,8 @@ function renderWelcome(step = 'choice') {
 }
 function showWelcome() { $('#welcomeBg').innerHTML = heroSVG('summit', 'midnight'); renderWelcome('choice'); $('#welcome').classList.add('show'); }
 function finishOnboarding(msg) {
-  device.onboarded = true; if (!isAccount()) device.mode = 'guest'; saveDevice();
+  device.onboarded = true; if (!isAccount()) device.mode = 'guest';
+  device.lastVersion = APP_VERSION; device.firstUse ||= Date.now(); saveDevice();
   persist();
   $('#welcome').classList.remove('show');
   setTab('home'); if (msg) toast(msg);
@@ -893,30 +1223,6 @@ function openAuthPanel(mode) {
   root.addEventListener('click', (e) => { const b = e.target.closest('[data-w]'); if (b) openAuthPanel(b.dataset.w); });
   bindAuthForm(root, mode, () => { closePanel(false); renderAll(); toast(mode === 'signup' ? 'Account created. You’re synced.' : `Signed in as ${session.user.email}`); });
 }
-function renderAcctCard() {
-  if (!cloud.isConfigured) {
-    $('#acctCard').innerHTML = '<div class="row"><div><b>This device only</b><small>Accounts aren’t set up on this copy of TMBO yet. Add your Supabase keys to js/config.js to turn on sign-up and sync.</small></div><span class="tag">No account</span></div>';
-    return;
-  }
-  if (isAccount()) {
-    const u = session.user, name = state.profile.name || u.email;
-    const pending = session.queue?.size || 0;
-    $('#acctCard').innerHTML = `
-      <div class="row" style="justify-content:flex-start"><div class="avatar">${esc((name[0] || '?').toUpperCase())}</div><div style="flex:1;min-width:0"><b>${esc(name)}</b><small>${esc(u.email)}</small></div><span class="tag ${pending || !navigator.onLine ? 'warn' : 'ok'}">${!navigator.onLine ? 'Offline' : pending ? 'Syncing' : 'Synced'}</span></div>
-      <div class="block"><button class="btn ghost full" data-acct="signout">Sign out</button></div>`;
-  } else {
-    $('#acctCard').innerHTML = `
-      <div class="row"><div><b>This device only</b><small>Your data is saved on this device. Create a free account to sync across devices and get reminders when TMBO is closed.</small></div><span class="tag">No account</span></div>
-      <div class="block btnrow"><button class="btn primary" data-acct="signup">Create account</button><button class="btn ghost" data-acct="signin">Sign in</button></div>`;
-  }
-}
-function renderSyncPill() {
-  const p = $('#syncPill'), pending = session.queue?.size || 0;
-  p.classList.toggle('ok', isAccount() && navigator.onLine && !pending);
-  $('#syncText').textContent = !isAccount() ? 'This device' : !navigator.onLine ? 'Offline' : pending ? 'Syncing…' : 'Synced';
-  $('#hdrLock').hidden = lock.type === 'off';
-}
-
 /* ================= APP LOCK (device-only) ================= */
 const lock = { type: 'off', hash: null, salt: null, pinLen: 0, after: 0, ...LS.get('tmbo:lock', {}), failed: 0, until: 0, locked: false, hiddenAt: 0 };
 const saveLock = () => LS.set('tmbo:lock', { type: lock.type, hash: lock.hash, salt: lock.salt, pinLen: lock.pinLen, after: lock.after });
@@ -1017,7 +1323,8 @@ function showLock() {
   }
   checkCooldown();
 }
-function unlockNow() { lock.locked = false; lock.failed = 0; $('#lockScreen').classList.remove('show'); }
+let pendingAction = null;
+function unlockNow() { lock.locked = false; lock.failed = 0; $('#lockScreen').classList.remove('show'); if (pendingAction) { const a = pendingAction; pendingAction = null; setTimeout(a, 200); } }
 async function tryUnlock(v, api) {
   if (Date.now() < lock.until) { checkCooldown(); api?.reset(); lockWidget?.reset(); return; }
   if ((await hashSecret(v, lock.salt)) === lock.hash) { unlockNow(); setTimeout(checkReminders, 600); return; }
@@ -1082,6 +1389,7 @@ function openCustomize() {
     <div class="btnrow" id="cPhotoBtns" hidden><button type="button" class="clearbtn" id="cPhotoChange">Change photo</button><button type="button" class="clearbtn" id="cPhotoRemove" style="color:var(--t1)">Remove photo</button></div>
     <label class="f" id="cPalLabel">Colors</label><div class="palettes" id="cPal"></div>
     <label class="f">Quote style</label><div class="seg" id="cFont">${FONTS.map((f) => `<button type="button" data-v="${f.v}">${f.l}</button>`).join('')}</div>
+    <label class="f">Quote color</label><div class="swatches" id="cQColor"></div>
     <label class="f">Quote</label><div class="qlist" id="cQuotes"></div>
     <div class="row"><div><b>New random quote each time</b><small>Shows a different quote whenever you open TMBO.</small></div><label class="switch"><input type="checkbox" id="cRandom"><span></span></label></div>
     <button type="button" class="btn ghost full" id="cShuffle">Shuffle a quote now</button>
@@ -1100,6 +1408,9 @@ function openCustomize() {
     $('#cPalLabel').hidden = $('#cPal').hidden = !!photoMode;
     $('#cPal').innerHTML = Object.keys(PALETTES).map((k) => { const p = pal(k); return `<button type="button" class="pal${h.palette === k ? ' on' : ''}" data-v="${k}" title="${PALETTES[k].l}" aria-label="${PALETTES[k].l}" style="background:linear-gradient(160deg,${p.bg1},${p.bg2})"></button>`; }).join('');
     $$('#cFont button').forEach((b) => b.classList.toggle('on', b.dataset.v === h.font));
+    const qc = quoteColor(), preset = QUOTE_COLORS.some((x) => x.c === qc);
+    $('#cQColor').innerHTML = QUOTE_COLORS.map((x) => `<button type="button" class="sw${x.c === qc ? ' on' : ''}" data-qc="${x.c}" style="background:${x.c}" title="${x.l}" aria-label="Quote color: ${x.l}"></button>`).join('')
+      + `<label class="sw custom${preset ? '' : ' on'}" title="Custom color"><input type="color" id="cQCustom" value="${qc}" aria-label="Custom quote color"></label>`;
     $('#cQuotes').innerHTML = allQuotes().map((q) => {
       const mine = !QUOTES.includes(q);
       return `<div class="qitem${h.quoteId === q.id ? ' on' : ''}" data-q="${q.id}"><span class="radio"></span><p>${esc(q.text)}${mine ? '<span class="mine">YOURS</span>' : ''}${q.author ? `<small>— ${esc(q.author)}</small>` : ''}</p>${mine ? `<button type="button" class="del" data-del="${q.id}" aria-label="Delete quote">${IC.x}</button>` : ''}</div>`;
@@ -1135,6 +1446,8 @@ function openCustomize() {
   };
   $('#cPal').onclick = (e) => { const b = e.target.closest('.pal'); if (b) { h.palette = b.dataset.v; save(); } };
   $('#cFont').onclick = (e) => { const b = e.target.closest('button'); if (b) { h.font = b.dataset.v; save(); } };
+  $('#cQColor').onclick = (e) => { const b = e.target.closest('[data-qc]'); if (b) { h.quoteColor = b.dataset.qc; save(); } };
+  $('#cQColor').addEventListener('change', (e) => { if (e.target.id === 'cQCustom') { h.quoteColor = e.target.value; save(); } });
   $('#cQuotes').onclick = (e) => {
     const d = e.target.closest('[data-del]');
     if (d) { const id = d.dataset.del; state.customQuotes = state.customQuotes.filter((q) => q.id !== id); Store.deleteQuote(id); if (h.quoteId === id) h.quoteId = 'q0'; save(); return; }
@@ -1149,6 +1462,288 @@ function openCustomize() {
   };
   $('#cDone').onclick = () => closePanel(false);
 }
+
+/* ================= PROFILE ================= */
+function displayName() { return state.profile.name.trim() || session.user?.user_metadata?.display_name || (session.user?.email || '').split('@')[0] || ''; }
+function renderSyncPill() {
+  const pending = session.queue?.size || 0, name = displayName();
+  $('#avatarInitial').innerHTML = isAccount() && name ? esc(name[0].toUpperCase()) : IC.user;
+  const dot = $('#syncDot');
+  dot.className = !isAccount() ? 'off' : !navigator.onLine ? 'warn' : pending ? 'busy' : 'ok';
+  $('#profileBtn').setAttribute('aria-label', `Open your profile (${!isAccount() ? 'this device only' : !navigator.onLine ? 'offline' : pending ? 'syncing' : 'synced'})`);
+  $('#hdrLock').hidden = lock.type === 'off';
+}
+function localStats() {
+  const days = new Set(); let created = 0, completed = 0;
+  const tiers = [1, 2, 3, 4].map((tier) => ({ tier, created: 0, completed: 0 }));
+  state.tasks.forEach((t) => {
+    created++;
+    if (t.repeat === 'once') { tiers[t.tier - 1].created++; if (t.done) { completed++; tiers[t.tier - 1].completed++; if (t.doneOn) days.add(t.doneOn); } }
+    else Object.keys(t.completions || {}).forEach((d) => { completed++; days.add(d); });
+  });
+  return { tasks_created: created, tasks_completed: completed, events_created: state.events.length, focus_minutes: state.sessions.reduce((a, s) => a + s.minutes, 0), tiers, active_days: [...days] };
+}
+function streaks(dayList) {
+  const set = new Set(dayList); let cur = 0, k = today();
+  if (!set.has(k)) k = addDays(k, -1);
+  while (set.has(k)) { cur++; k = addDays(k, -1); }
+  const sorted = [...set].sort(); let best = 0, run = 0, prev = null;
+  sorted.forEach((d) => { run = prev && addDays(prev, 1) === d ? run + 1 : 1; best = Math.max(best, run); prev = d; });
+  return { cur, best };
+}
+let lifetimeStats = null;
+async function loadLifetimeStats() {
+  if (!isAccount()) return;
+  try { lifetimeStats = await cloud.profileStats(session.db); if (state.tab === 'profile') renderProfile(); } catch (e) { console.warn('TMBO: stats failed', e); }
+}
+function renderProfile() {
+  const acct = isAccount(), u = session.user, name = displayName();
+  const st = (acct && lifetimeStats) || localStats(), sk = streaks(st.active_days || []);
+  const rate = st.tasks_created ? Math.round((st.tiers.reduce((a, t) => a + t.completed, 0) / Math.max(1, st.tiers.reduce((a, t) => a + t.created, 0))) * 100) : 0;
+  const since = acct ? (u.created_at ? fmtLongDate(u.created_at) : '') : (device.firstUse ? fmtLongDate(device.firstUse) : '');
+  const pending = session.queue?.size || 0;
+  const syncTag = !acct ? '<span class="tag">This device only</span>' : !navigator.onLine ? '<span class="tag warn">Offline</span>' : pending ? '<span class="tag warn">Syncing</span>' : '<span class="tag ok">Synced</span>';
+  const hours = st.focus_minutes >= 120 ? `${(st.focus_minutes / 60).toFixed(1)} h` : `${st.focus_minutes} min`;
+  const L = state.settings.tierLabels;
+  const pct = Math.min(100, (storageBytes / cloud.PHOTO_QUOTA) * 100);
+  $('#view-profile').innerHTML = `
+    <div class="card profhead">
+      <div class="avatar big">${acct && name ? esc(name[0].toUpperCase()) : IC.user}</div>
+      <div style="flex:1;min-width:0"><b>${esc(name || 'Welcome to TMBO')}</b><small>${acct ? esc(u.email) : 'Using TMBO without an account'}</small>${since ? `<small>Member since ${esc(since)}</small>` : ''}</div>
+      ${syncTag}
+    </div>
+    ${!cloud.isConfigured ? '' : acct ? `<div class="card">
+      <div class="row"><div><b>Password</b><small>We’ll email a reset link to ${esc(u.email)}.</small></div><button class="btn ghost" id="pfReset">Reset</button></div>
+      <div class="row"><div><b>Sign out</b><small>Your data stays safe in your account.</small></div><button class="btn ghost" data-acct="signout">Sign out</button></div></div>`
+    : `<div class="card"><div class="row"><div><b>Back up and sync</b><small>Create a free account to use TMBO on all your devices, add photos to tasks, and get reminders when TMBO is closed.</small></div></div>
+      <div class="block btnrow"><button class="btn primary" data-acct="signup">Create account</button><button class="btn ghost" data-acct="signin">Sign in</button></div></div>`}
+
+    <div class="sec-title">Your activity${acct ? '' : ' on this device'}</div>
+    <div class="statgrid">
+      <div class="stat"><b>${st.tasks_created}</b><span>Tasks created</span></div>
+      <div class="stat"><b>${st.tasks_completed}</b><span>Tasks completed</span></div>
+      <div class="stat"><b>${st.events_created}</b><span>Events created</span></div>
+      <div class="stat"><b>${hours}</b><span>Focus time</span></div>
+      <div class="stat"><b>${sk.cur} day${sk.cur === 1 ? '' : 's'}</b><span>Current streak</span></div>
+      <div class="stat"><b>${sk.best} day${sk.best === 1 ? '' : 's'}</b><span>Best streak</span></div>
+    </div>
+    <div class="card tiercard"><div class="card-h"><b>One-time tasks completed, by tier</b><small>${rate}% overall</small></div>
+      ${st.tiers.map((t) => { const r = t.created ? Math.round((t.completed / t.created) * 100) : 0; return `<div class="tierrow" data-tier="${t.tier}"><span>T${t.tier} · ${esc(L[t.tier - 1])}</span><div class="bar"><i style="width:${r}%"></i></div><small>${t.created ? `${t.completed}/${t.created}` : '—'}</small></div>`; }).join('')}
+    </div>
+
+    ${acct ? `<div class="sec-title">Photo storage</div><div class="card"><div class="block meter"><div class="bar"><i style="width:${pct}%" class="${pct > 90 ? 'hot' : ''}"></i></div><small><b>${fmtSize(storageBytes)}</b> of 25 MB used by your task and home-screen photos</small></div></div>` : ''}
+
+    <div class="sec-title">Share &amp; feedback</div>
+    <div class="card">
+      <div class="row"><div><b>Share TMBO</b><small>Send the link to family and friends.</small></div><button class="btn primary" id="pfShare">Share</button></div>
+      <div class="row"><div><b>Send feedback</b><small>Ideas, bugs, anything. It goes straight to the developer.</small></div><button class="btn ghost" id="pfFeedback">Write</button></div>
+      ${isStandalone() ? '' : '<div class="row"><div><b>Install TMBO</b><small>Add TMBO to your Home Screen like an app.</small></div><button class="btn ghost" id="pfInstall">How to</button></div>'}
+    </div>
+
+    <div class="sec-title">About</div>
+    <div class="card" id="aboutCard"></div>
+    <p class="banner">TMBO · There Must Be Order</p>`;
+  renderAboutCard();
+}
+const fmtLongDate = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }); };
+
+/* ---------- Share TMBO ---------- */
+const appUrl = () => CONFIG.APP_URL || (location.origin + location.pathname.replace(/index\.html$/, ''));
+async function shareApp() {
+  const url = appUrl(), text = 'I use TMBO (There Must Be Order) to plan my day, track deadlines and study. Try it free:';
+  if (navigator.share && !globalThis.TMBO_TEST) {
+    try { await navigator.share({ title: 'TMBO: There Must Be Order', text, url }); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  openPanel(`<h3>Share TMBO</h3><p class="hint" style="margin:4px 0 12px">Send this link to family and friends, or let them scan the code.</p>
+    <div class="sharebox"><input class="txt" id="shUrl" value="${esc(url)}" readonly><button class="btn primary" id="shCopy">Copy link</button></div>
+    <div class="qrbox" id="shQr"><div class="spinner"></div></div>
+    <div class="actions"><button class="btn ghost full" id="shDone">Done</button></div>`);
+  $('#shDone').onclick = () => closePanel(false);
+  $('#shCopy').onclick = async () => {
+    const inp = $('#shUrl'); inp.select();
+    try { await navigator.clipboard.writeText(url); } catch { document.execCommand?.('copy'); }
+    $('#shCopy').textContent = 'Copied!'; setTimeout(() => { const b = $('#shCopy'); if (b) b.textContent = 'Copy link'; }, 1600);
+  };
+  try {
+    const qr = await loadQr(); const q = qr(0, 'M'); q.addData(url); q.make();
+    $('#shQr').innerHTML = q.createSvgTag({ cellSize: 5, margin: 2, scalable: true });
+  } catch { $('#shQr').remove(); }
+}
+function loadQr() {
+  if (globalThis.qrcode) return Promise.resolve(globalThis.qrcode);
+  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'js/vendor/qrcode.js'; s.onload = () => res(globalThis.qrcode); s.onerror = rej; document.head.appendChild(s); });
+}
+
+/* ---------- Feedback ---------- */
+const deviceLabel = () => `${isIOS() ? 'iPhone/iPad' : /Android/i.test(navigator.userAgent) ? 'Android' : 'Computer'} · ${isStandalone() ? 'installed app' : 'browser'}`;
+function openFeedback() {
+  const f = { rating: 0, kind: 'idea' };
+  openPanel(`<h3>Send feedback</h3><p class="hint" style="margin:4px 0 0">Your message goes straight to the TMBO developer. Thank you!</p>
+    <label class="f">How’s TMBO working for you? <span class="opt">(optional)</span></label>
+    <div class="stars" id="fbStars">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-n="${n}" aria-label="${n} star${n > 1 ? 's' : ''}">${IC.star}</button>`).join('')}</div>
+    <label class="f">Type</label><div class="seg" id="fbKind"><button type="button" data-v="idea">Idea</button><button type="button" data-v="bug">Bug</button><button type="button" data-v="other">Other</button></div>
+    <label class="f" for="fbMsg">Message</label><textarea class="txt" id="fbMsg" rows="5" maxlength="2000" placeholder="What’s working? What’s missing or broken?"></textarea>
+    <div class="formerr" id="fbErr"></div>
+    <div class="actions"><button type="button" class="btn ghost" id="fbCancel">Cancel</button><button type="button" class="btn primary" id="fbSend">Send feedback</button></div>`);
+  const paint = () => { $$('#fbStars button').forEach((b) => b.classList.toggle('on', +b.dataset.n <= f.rating)); $$('#fbKind button').forEach((b) => b.classList.toggle('on', b.dataset.v === f.kind)); };
+  paint();
+  $('#fbStars').onclick = (e) => { const b = e.target.closest('button'); if (b) { f.rating = +b.dataset.n === f.rating ? 0 : +b.dataset.n; paint(); } };
+  $('#fbKind').onclick = (e) => { const b = e.target.closest('button'); if (b) { f.kind = b.dataset.v; paint(); } };
+  $('#fbCancel').onclick = () => closePanel(false);
+  $('#fbSend').onclick = async () => {
+    const message = $('#fbMsg').value.trim();
+    if (message.length < 3) { $('#fbErr').textContent = 'Write a short message first.'; return; }
+    if (!navigator.onLine) { $('#fbErr').textContent = 'You’re offline. Try again when you’re connected.'; return; }
+    const btn = $('#fbSend'); btn.disabled = true; btn.textContent = 'Sending…';
+    try {
+      const db = await cloud.client(); if (!db) throw new Error('Feedback isn’t set up on this copy of TMBO.');
+      await cloud.sendFeedback(db, { rating: f.rating || null, kind: f.kind, message, app_version: APP_VERSION, device: deviceLabel() });
+      device.feedbackDone = true; saveDevice();
+      closePanel(false); toast('Thanks! Your feedback was sent.'); renderAll();
+    } catch (e) { btn.disabled = false; btn.textContent = 'Send feedback'; $('#fbErr').textContent = friendlyAuthError(e); }
+  };
+}
+const feedbackDue = () => device.onboarded && !device.feedbackDone && device.firstUse && Date.now() - device.firstUse >= 7 * 864e5
+  && (device.feedbackSnooze || 0) < Date.now() && (device.feedbackDismissed || 0) < 2;
+function feedbackCardHTML() {
+  return `<div class="card fbcard"><div class="row" style="align-items:flex-start"><div><b>You’ve been using TMBO for a week</b><small>How’s it going? Tell the developer what’s working and what isn’t. It takes a minute.</small></div></div>
+    <div class="block btnrow"><button class="btn ghost" id="fbLater">Not now</button><button class="btn primary" id="fbOpen">Give feedback</button></div></div>`;
+}
+
+/* ---------- What's new + update banner ---------- */
+const cmpVer = (a, b) => { const pa = String(a).split('.').map((n) => parseInt(n, 10) || 0), pb = String(b).split('.').map((n) => parseInt(n, 10) || 0); for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0); return 0; };
+const changesList = (list) => (list.length ? `<ul class="chg">${list.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : '');
+let latest = null, lastUpdateCheck = 0, updateDismissed = null;
+async function checkForUpdate(manual = false) {
+  if (location.protocol === 'file:' || globalThis.TMBO_TEST && !manual) return;
+  if (!navigator.onLine) { if (manual) toast('You’re offline. Try again when you’re connected.'); return; }
+  lastUpdateCheck = Date.now();
+  try {
+    const txt = await (await fetch(`js/config.js?check=${Date.now()}`, { cache: 'no-store' })).text();
+    const v = (txt.match(/APP_VERSION\s*=\s*['"]([^'"]+)['"]/) || [])[1];
+    const block = (txt.match(/RELEASE_NOTES\s*=\s*(\[[\s\S]*?\])/) || [])[1] || '';
+    const notes = [...block.matchAll(/'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"/g)].map((m) => (m[1] ?? m[2]).replace(/\\(.)/g, '$1'));
+    if (v && cmpVer(v, APP_VERSION) > 0) { latest = { version: v, notes }; showUpdateBanner(manual); }
+    else if (manual) toast(`You’re up to date (v${APP_VERSION})`);
+  } catch { if (manual) toast('Couldn’t check for updates right now.'); }
+  if (state.tab === 'profile') renderAboutCard();
+}
+function showUpdateBanner(force) {
+  if (!latest || (!force && updateDismissed === latest.version) || $('#updBanner')) return;
+  const el = document.createElement('div'); el.className = 'nbanner update'; el.id = 'updBanner';
+  el.innerHTML = `<span class="logo">${IC.logo}</span><div style="flex:1;min-width:0"><div class="napp"><span>TMBO</span><span>update</span></div>
+    <b>A new version of TMBO is available (v${esc(latest.version)})</b><p>Close and reopen TMBO to update.</p>
+    ${latest.notes.length ? `<p style="margin-top:6px"><b>What’s new:</b></p>${changesList(latest.notes)}` : ''}
+    <div class="btnrow" style="margin-top:8px"><button class="btn ghost" data-upd="later">Later</button><button class="btn primary" data-upd="now">Update now</button></div></div>`;
+  el.onclick = async (e) => {
+    const b = e.target.closest('[data-upd]'); if (!b) return;
+    if (b.dataset.upd === 'later') { updateDismissed = latest.version; el.remove(); return; }
+    b.textContent = 'Updating…';
+    try { await session.queue?.flush(); } catch { /* ignore */ }
+    try { const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); } catch { /* ignore */ }
+    location.reload();
+  };
+  $('#nstack').prepend(el);
+}
+function showWhatsNew(force) {
+  const prev = device.lastVersion;
+  device.lastVersion = APP_VERSION; saveDevice();
+  // v1.0.0 didn't record a version, so an onboarded device without one is upgrading from 1.0.0
+  const upgraded = force || (device.onboarded && (!prev || cmpVer(APP_VERSION, prev) > 0));
+  if (!upgraded || !RELEASE_NOTES.length) return;
+  openPanel(`<div class="bell">${IC.logo}</div><h3>What’s new in TMBO v${esc(APP_VERSION)}</h3>
+    <p class="hint" style="margin:4px 0 8px">You’re on the latest version. Here’s everything that changed:</p>${changesList(RELEASE_NOTES)}
+    <div class="actions"><button class="btn primary full" id="wnOk">Got it</button></div>`);
+  $('#wnOk').onclick = () => closePanel(false);
+}
+function renderAboutCard() {
+  const el = $('#aboutCard'); if (!el) return;
+  const newer = latest && cmpVer(latest.version, APP_VERSION) > 0;
+  el.innerHTML = `<div class="row"><div><b>Current version: v${esc(APP_VERSION)}</b><small>${newer ? `v${esc(latest.version)} is available. Close and reopen TMBO to update.` : lastUpdateCheck ? 'You’re up to date.' : 'Check for a newer version anytime.'}</small></div><button class="btn ghost" id="checkUpd">Check for updates</button></div>
+    ${RELEASE_NOTES.length ? `<div class="block"><b style="font-size:.9rem">What’s new in v${esc(APP_VERSION)}</b>${changesList(RELEASE_NOTES)}</div>` : ''}`;
+}
+
+/* ---------- Install prompt (Android one tap, iPhone guided, in-app browsers) ---------- */
+const inAppBrowser = () => (forcedPlatform() ? forcedPlatform().startsWith('inapp') : /FBAN|FBAV|FB_IAB|Instagram|LinkedInApp|Snapchat|TikTok|musical_ly|Twitter|Line\/|GSA\/|; wv\)/i.test(navigator.userAgent));
+const iosBrowser = () => (/CriOS/.test(navigator.userAgent) ? 'chrome' : /EdgiOS/.test(navigator.userAgent) ? 'edge' : /FxiOS/.test(navigator.userAgent) ? 'firefox' : 'safari');
+function canOfferInstall() { return !isStandalone() && !device.installDone && (inAppBrowser() || isIOS() || !!installPrompt); }
+function maybeShowInstall(trigger) {
+  if (!canOfferInstall() || lock.locked || !device.onboarded || $('#welcome').classList.contains('show')) return;
+  if ((device.installDismissed || 0) >= 3 || (device.installSnooze || 0) > Date.now()) return;
+  if ($('#panelWrap').classList.contains('open') || $('#sheetWrap').classList.contains('open')) return;
+  if (trigger === 'first-task' && device.installAskedFirstTask) return;
+  if (trigger === 'first-task') { device.installAskedFirstTask = true; saveDevice(); }
+  openInstallSheet();
+}
+function openInstallSheet(manual) {
+  const benefits = '<ul class="benefits"><li>Open TMBO in one tap, like any app</li><li>Get reminders, even when TMBO is closed</li><li>Works offline</li></ul>';
+  const notNow = manual ? '<button type="button" class="btn ghost" id="inDone">Close</button>' : '<button type="button" class="btn ghost" id="inLater">Not now</button>';
+  let body;
+  if (inAppBrowser()) {
+    body = `<h3>Open TMBO in your browser</h3><p class="hint" style="margin:4px 0 10px">You opened this link inside another app, and its built-in browser can’t install TMBO. Open it in ${isIOS() ? 'Safari' : 'Chrome'} instead:</p>
+      <ol class="steps"><li>Tap the <b>⋯</b> or <b>share</b> menu in this app</li><li>Choose <b>Open in ${isIOS() ? 'Safari' : 'browser'}</b>, or copy the link and paste it there</li></ol>
+      <div class="sharebox"><input class="txt" value="${esc(appUrl())}" readonly><button type="button" class="btn primary" id="inCopy">Copy link</button></div>
+      <div class="actions">${notNow}</div>`;
+  } else if (installPrompt) {
+    body = `<div class="inhead"><img src="icons/icon-192.png" alt=""><div><h3>Add TMBO to your Home Screen</h3><small>Free · no app store needed</small></div></div>${benefits}
+      <div class="actions">${notNow}<button type="button" class="btn primary" id="inInstall">Install</button></div>`;
+  } else if (isIOS()) {
+    const b = iosBrowser();
+    const steps = b === 'safari'
+      ? `<li>Tap the <b>Share</b> button ${IC.share} at the bottom of the screen. <small>On iOS 26, tap <b>⋯</b> first, then <b>Share</b>.</small></li><li>Scroll down and tap <b>Add to Home Screen</b>.</li><li>Keep <b>Open as Web App</b> on, then tap <b>Add</b>.</li>`
+      : `<li>Tap the <b>Share</b> button ${IC.share} ${b === 'chrome' ? 'in the address bar at the top' : 'in the menu'}.</li><li>Tap <b>Add to Home Screen</b> (you may need to tap <b>More</b> first).</li><li>Tap <b>Add</b>.</li>`;
+    body = `<div class="inhead"><img src="icons/icon-192.png" alt=""><div><h3>Add TMBO to your Home Screen</h3><small>Takes about 10 seconds</small></div></div>${benefits}<ol class="steps">${steps}</ol>
+      <div class="actions">${notNow}<button type="button" class="btn primary" id="inGotIt">Got it</button></div>`;
+    if (b === 'safari' || b === 'chrome') setTimeout(() => showInstallArrow(b), 400);
+  } else {
+    body = `<h3>Install TMBO</h3><p class="hint" style="margin:4px 0 10px">Open TMBO in Chrome or Edge on Android or a computer, or in Safari on iPhone, to add it to your Home Screen.</p><div class="actions">${notNow}</div>`;
+  }
+  openPanel(body, () => { $('#installArrow')?.remove(); });
+  const later = () => { device.installDismissed = (device.installDismissed || 0) + 1; device.installSnooze = Date.now() + 3 * 864e5; saveDevice(); closePanel(true); };
+  $('#inLater') && ($('#inLater').onclick = later);
+  $('#inDone') && ($('#inDone').onclick = () => closePanel(true));
+  $('#inGotIt') && ($('#inGotIt').onclick = () => { device.installSnooze = Date.now() + 3 * 864e5; saveDevice(); closePanel(true); });
+  $('#inCopy') && ($('#inCopy').onclick = async () => { try { await navigator.clipboard.writeText(appUrl()); toast('Link copied. Paste it into your browser.'); } catch { toast('Copy the link above and paste it into your browser.'); } });
+  $('#inInstall') && ($('#inInstall').onclick = async () => {
+    const p = installPrompt; installPrompt = null; closePanel(true);
+    p.prompt(); const r = await p.userChoice.catch(() => null);
+    if (r?.outcome === 'accepted') { device.installDone = true; saveDevice(); toast('TMBO is on your Home Screen'); }
+  });
+}
+function showInstallArrow(browser) {
+  $('#installArrow')?.remove();
+  const a = document.createElement('div'); a.id = 'installArrow'; a.className = `inarrow ${browser}`; a.innerHTML = sv('<path d="M12 4v16M5 13l7 7 7-7"/>', 2.6);
+  document.body.appendChild(a);
+}
+window.addEventListener('appinstalled', () => { device.installDone = true; saveDevice(); });
+
+/* ---------- Home "+" menu ---------- */
+function toggleFabMenu(show) {
+  const m = $('#fabMenu'), open = show ?? m.hidden;
+  m.hidden = !open; $('#fab').classList.toggle('open', open); $('#fabShade').hidden = !open;
+}
+function newFrom(kind) {
+  toggleFabMenu(false);
+  const td = today(); state.selected = td;
+  if (kind === 'todo') { setTab('todo'); openSheet(null, td); }
+  else if (kind === 'calendar') { setTab('calendar'); openEventSheet(null, td); }
+  else { setTab('study'); setTimeout(() => { const s = $('#subject'); s.focus(); s.scrollIntoView({ block: 'center' }); }, 120); }
+}
+
+/* ---------- Show-password eye on every password field ---------- */
+function wrapPassword(inp) {
+  if (inp.dataset.eye) return;
+  inp.dataset.eye = '1';
+  inp.setAttribute('autocapitalize', 'off'); inp.setAttribute('autocorrect', 'off'); inp.spellcheck = false;
+  const w = document.createElement('div'); w.className = 'pwwrap' + (inp.classList.contains('lockinput') ? ' onlock' : '');
+  if (inp.style.marginTop) { w.style.marginTop = inp.style.marginTop; inp.style.marginTop = ''; }
+  inp.parentNode.insertBefore(w, inp); w.appendChild(inp);
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'eye'; b.setAttribute('aria-label', 'Show password'); b.innerHTML = IC.eye;
+  b.onclick = () => { const show = inp.type === 'password'; inp.type = show ? 'text' : 'password'; b.innerHTML = show ? IC.eyeoff : IC.eye; b.setAttribute('aria-label', show ? 'Hide password' : 'Show password'); inp.focus(); };
+  w.appendChild(b);
+}
+new MutationObserver(() => $$('input[type="password"]:not([data-eye])').forEach(wrapPassword)).observe(document.documentElement, { childList: true, subtree: true });
 
 /* ================= SETTINGS ================= */
 function applySettings() {
@@ -1178,8 +1773,7 @@ function syncSettingsUI() {
   $('#sDefCarry').checked = s.defaultCarry; $('#sShowDone').checked = s.showDone;
   if (document.activeElement !== $('#sName')) $('#sName').value = state.profile.name;
   $$('#tierLabels input').forEach((inp, i) => { if (document.activeElement !== inp) inp.value = s.tierLabels[i]; });
-  $('#installSettings').innerHTML = installHTML(false);
-  renderAcctCard(); renderLockCard(); renderNotifCard(); renderDataCard();
+  renderLockCard(); renderNotifCard(); renderDataCard();
 }
 function updateSetting(k, v) { state.settings[k] = v; applySettings(); syncSettingsUI(); Store.saveSettings(); }
 function exportData() {
@@ -1191,9 +1785,10 @@ function exportData() {
 }
 
 /* ================= NAVIGATION ================= */
-const TITLES = { calendar: 'Calendar', study: 'Study', settings: 'Settings' };
+const TITLES = { calendar: 'Calendar', study: 'Study', settings: 'Settings', profile: 'Profile' };
 function setTab(tab) {
-  if (!['home', 'todo', 'calendar', 'study', 'settings'].includes(tab)) tab = 'home';
+  if (!['home', 'todo', 'calendar', 'study', 'settings', 'profile'].includes(tab)) tab = 'home';
+  toggleFabMenu(false); $('#installArrow')?.remove();
   state.tab = tab;
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + tab));
   $$('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
@@ -1202,7 +1797,8 @@ function setTab(tab) {
   $('#fab').hidden = !['home', 'todo', 'calendar'].includes(tab);
   $('#fab').setAttribute('aria-label', tab === 'calendar' ? 'Add event' : 'Add task');
   if (tab === 'calendar') { const d = fromKey(state.selected); state.calMonth = toKey(new Date(d.getFullYear(), d.getMonth(), 1)); }
-  if (location.hash !== '#' + tab) history.replaceState(null, '', tab === 'home' ? location.pathname : '#' + tab);
+  if (location.hash !== '#' + tab) setUrl(tab === 'home' ? location.pathname + location.search : '#' + tab);
+  if (tab === 'profile') { loadLifetimeStats(); refreshStorage(); }
   renderAll(); window.scrollTo(0, 0);
 }
 function renderAll() {
@@ -1212,6 +1808,7 @@ function renderAll() {
   if (state.tab === 'calendar') renderCalendar();
   if (state.tab === 'study') { renderTimer(); renderSessions(); }
   if (state.tab === 'settings') syncSettingsUI();
+  if (state.tab === 'profile') renderProfile();
 }
 let toastT;
 function toast(msg) { const el = $('#toast'); el.textContent = msg; el.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), 2800); }
@@ -1225,22 +1822,47 @@ function bind() {
   $$('[data-ic]').forEach((s) => (s.outerHTML = IC[s.dataset.ic]));
 
   $('.tabbar').onclick = (e) => { const b = e.target.closest('.tab'); if (b) setTab(b.dataset.tab); };
-  $('#syncPill').onclick = () => setTab('settings');
+  $('#profileBtn').onclick = () => setTab('profile');
+  $('#sOpenProfile').onclick = () => setTab('profile');
   $('#hdrLock').onclick = showLock;
-  $('#fab').onclick = () => { if (state.tab === 'calendar') openEventSheet(null); else openSheet(null, state.tab === 'home' ? today() : state.selected); };
+  $('#fab').onclick = (e) => {
+    e.stopPropagation();
+    if (state.tab === 'home') toggleFabMenu();
+    else if (state.tab === 'calendar') openEventSheet(null, state.selected);
+    else openSheet(null, state.selected);
+  };
+  $('#fabMenu').onclick = (e) => { const b = e.target.closest('[data-new]'); if (b) newFrom(b.dataset.new); };
+  document.addEventListener('click', (e) => { if (!$('#fabMenu').hidden && !e.target.closest('#fabMenu')) toggleFabMenu(false); });
+
+  // profile + account (account buttons also appear inside panels)
+  document.addEventListener('click', (e) => {
+    const ac = e.target.closest('[data-acct]');
+    if (ac) { if (ac.dataset.acct === 'signout') signOut(); else openAuthPanel(ac.dataset.acct); return; }
+    const ax = e.target.closest('[data-acctx]');
+    if (ax) { closeSheet(); openAuthPanel(ax.dataset.acctx); }
+  });
+  $('#view-profile').addEventListener('click', async (e) => {
+    if (e.target.closest('#pfShare')) { shareApp(); return; }
+    if (e.target.closest('#pfFeedback')) { openFeedback(); return; }
+    if (e.target.closest('#pfInstall')) { openInstallSheet(true); return; }
+    if (e.target.closest('#checkUpd')) { const b = e.target.closest('#checkUpd'); b.textContent = 'Checking…'; await checkForUpdate(true); renderAboutCard(); return; }
+    if (e.target.closest('#pfReset')) {
+      const b = e.target.closest('#pfReset'); b.disabled = true;
+      const { error } = await session.db.auth.resetPasswordForEmail(session.user.email, { redirectTo: location.origin + location.pathname });
+      b.disabled = false; toast(error ? friendlyAuthError(error) : `Reset link sent to ${session.user.email}`);
+    }
+  });
   window.addEventListener('hashchange', () => setTab(location.hash.slice(1) || 'home'));
 
-  document.addEventListener('click', (e) => {
-    if (e.target.closest('[data-dismiss-install]')) { device.installDismissed = true; saveDevice(); renderAll(); }
-    if (e.target.closest('[data-install]') && installPrompt) { installPrompt.prompt(); installPrompt = null; }
-  });
 
   // home
   $('#view-home').addEventListener('click', (e) => {
+    if (e.target.closest('#fbOpen')) { openFeedback(); return; }
+    if (e.target.closest('#fbLater')) { device.feedbackDismissed = (device.feedbackDismissed || 0) + 1; device.feedbackSnooze = Date.now() + 14 * 864e5; saveDevice(); renderHome(); return; }
     if (e.target.closest('#heroShuffle')) { randomQuote(true); return; }
     if (e.target.closest('#heroCustomize')) { openCustomize(); return; }
     if (e.target.closest('#seeAll')) { state.selected = today(); setTab('todo'); return; }
-    if (e.target.closest('#homeEvents')) { if (upcomingEvents().length) setTab('calendar'); else openEventSheet(null); return; }
+    if (e.target.closest('#homeEvents')) { if (upcomingEvents().length) setTab('calendar'); else { state.selected = today(); openEventSheet(null, today()); } return; }
     const go = e.target.closest('[data-go]'); if (go) { if (go.dataset.go === 'todo') state.selected = today(); setTab(go.dataset.go); return; }
     const ev = e.target.closest('[data-act="edit-ev"]'); if (ev) { openEventSheet(state.events.find((x) => x.id === ev.closest('.event').dataset.eid)); return; }
     const a = e.target.closest('.top3-item [data-act]'); if (!a) return;
@@ -1257,6 +1879,7 @@ function bind() {
 
   // task sheet
   $('#taskForm').onsubmit = saveSheet;
+  $('#fAddonsBox').innerHTML = addonsMarkup(); bindAddons($('#taskForm'));
   $('#fCancel').onclick = closeSheet; $('#fDelete').onclick = deleteFromSheet;
   $('#fRemindClear').onclick = () => { $('#fRemind').value = ''; };
   $('#sheetWrap').onclick = (e) => { if (e.target.id === 'sheetWrap') closeSheet(); };
@@ -1268,7 +1891,7 @@ function bind() {
   document.addEventListener('keydown', (e) => { if (e.key !== 'Escape' || lock.locked) return; if (draft) closeSheet(); else if ($('#panelWrap').classList.contains('open')) closePanel(true); });
 
   // calendar
-  $('#addEventBtn').onclick = () => openEventSheet(null);
+  $('#addEventBtn').onclick = () => openEventSheet(null, state.selected);
   $('#eventList').onclick = (e) => { const a = e.target.closest('[data-act="edit-ev"]'); if (a) openEventSheet(state.events.find((x) => x.id === a.closest('.event').dataset.eid)); };
   $('#prevMonth').onclick = () => { const d = fromKey(state.calMonth); state.calMonth = toKey(new Date(d.getFullYear(), d.getMonth() - 1, 1)); renderCalendar(); };
   $('#nextMonth').onclick = () => { const d = fromKey(state.calMonth); state.calMonth = toKey(new Date(d.getFullYear(), d.getMonth() + 1, 1)); renderCalendar(); };
@@ -1292,8 +1915,6 @@ function bind() {
 
   // settings
   $('#view-settings').addEventListener('click', async (e) => {
-    const ac = e.target.closest('[data-acct]');
-    if (ac) { if (ac.dataset.acct === 'signout') signOut(); else openAuthPanel(ac.dataset.acct); return; }
     const ls = e.target.closest('#lockSeg button');
     if (ls) {
       const v = ls.dataset.v; if (v === lock.type) return;
@@ -1359,7 +1980,9 @@ function checkDayChange() {
 /* ================= BOOT ================= */
 async function boot() {
   bind(); buildSettings(); applySettings(); renderTimer();
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch((e) => console.warn('TMBO: service worker failed', e));
+  if (!globalThis.TMBO_TEST && 'serviceWorker' in navigator && location.protocol !== 'file:') {
+    try { navigator.serviceWorker.register('sw.js').catch((e) => console.warn('TMBO: service worker failed', e)); } catch (e) { console.warn('TMBO: service worker unavailable', e); }
+  }
 
   let user = null;
   const authInUrl = /access_token|refresh_token|type=recovery|type=signup/.test(location.hash) || /[?&]code=/.test(location.search);
@@ -1385,5 +2008,26 @@ async function boot() {
   if (lock.type !== 'off') showLock();
   $('#boot')?.remove();
   setTimeout(checkReminders, 1200);
+  // v1.1: What's new, update check, install prompt, Home Screen shortcuts
+  const wasOnboarded = device.onboarded;   // only people who already used TMBO see "What's new"
+  device.sessions = (device.sessions || 0) + 1; if (device.onboarded) device.firstUse ||= Date.now(); saveDevice();
+  setTimeout(() => {
+    if (wasOnboarded) showWhatsNew(); else if (!device.lastVersion) { device.lastVersion = APP_VERSION; saveDevice(); }
+    checkForUpdate();
+  }, 1500);
+  const action = new URLSearchParams(location.search).get('action');
+  if (action && device.onboarded) {
+    const run = () => { setUrl(location.pathname); if (action === 'add-task') newFrom('todo'); else if (action === 'add-event') newFrom('calendar'); else if (action === 'study') newFrom('study'); };
+    if (lock.locked) pendingAction = run; else setTimeout(run, 300);
+  } else if (device.sessions >= 2) setTimeout(() => maybeShowInstall('launch'), 4000);
 }
-boot();
+// Test build hooks (only when the test build sets TMBO_TEST)
+if (globalThis.TMBO_TEST) {
+  globalThis.TMBO_DEBUG = {
+    state, device, saveDevice, renderAll, setTab, toast, showWhatsNew, openInstallSheet, openEventSheet, newTask, Store,
+    showUpdate(version, notes) { latest = { version, notes }; showUpdateBanner(true); },
+    fakeAndroid() { installPrompt = { prompt() { toast('(Test) Android would show its install dialog here'); }, userChoice: Promise.resolve({ outcome: 'accepted' }) }; },
+    clearAndroid() { installPrompt = null; },
+  };
+}
+boot().catch((e) => { console.error('TMBO: startup problem', e); $('#boot')?.remove(); });

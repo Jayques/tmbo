@@ -12,6 +12,7 @@ export const pushConfigured = isConfigured && !!VAPID_PUBLIC_KEY && !VAPID_PUBLI
 
 let sb = null;
 export async function client() {
+  if (globalThis.TMBO_MOCK) return globalThis.TMBO_MOCK;   // test build only
   if (!isConfigured) return null;
   if (sb) return sb;
   const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
@@ -30,20 +31,25 @@ export const toTaskRow = (t) => ({
   original_date: t.originalDate || t.date, carry_over: !!t.carryOver, carried_days: t.carried || 0,
   done: !!t.done, done_on: t.doneOn || null, remind_at: t.remindAt || null,
   event_id: t.eventId || null, created_at: new Date(t.createdAt || Date.now()).toISOString(),
+  checklist: t.checklist || [], checklist_days: t.checkDays || {}, links: t.links || [],
 });
 export const fromTaskRow = (r, completions = {}) => ({
   id: r.id, title: r.title, notes: r.notes || '', tier: r.tier, repeat: r.repeat,
   days: r.repeat_days || [], date: r.task_date, until: r.until_date, originalDate: r.original_date,
   carryOver: r.carry_over, carried: r.carried_days, done: r.done, doneOn: r.done_on,
   remindAt: hhmm(r.remind_at), eventId: r.event_id, completions, createdAt: Date.parse(r.created_at),
+  checklist: r.checklist || [], checkDays: r.checklist_days || {}, links: r.links || [], photos: [],
 });
+const fromPhotoRow = (r) => ({ id: r.id, path: r.path, bytes: r.bytes, w: r.width, h: r.height, createdAt: Date.parse(r.created_at) });
 export const toEventRow = (e) => ({
-  id: e.id, title: e.title, type: e.type, event_date: e.date, event_time: e.time || null,
+  id: e.id, title: e.title, type: e.type, event_date: e.date, end_date: e.endDate && e.endDate > e.date ? e.endDate : null, color: e.color || null, event_time: e.time || null,
   notes: e.notes || null, remind_days: e.remind || [], prep_task: !!e.prep, prep_task_id: e.prepTaskId || null,
+  checklist: e.checklist || [], links: e.links || [],
 });
 export const fromEventRow = (r) => ({
-  id: r.id, title: r.title, type: r.type, date: r.event_date, time: hhmm(r.event_time),
+  id: r.id, title: r.title, type: r.type, date: r.event_date, endDate: r.end_date || r.event_date, color: r.color || '', time: hhmm(r.event_time),
   notes: r.notes || '', remind: r.remind_days || [], prep: r.prep_task, prepTaskId: r.prep_task_id,
+  checklist: r.checklist || [], links: r.links || [], photos: [],
 });
 export const toSessionRow = (s) => ({ id: s.id, subject: s.subject, minutes: s.minutes, studied_on: s.date });
 export const fromSessionRow = (r) => ({ id: r.id, subject: r.subject, minutes: r.minutes, date: r.studied_on });
@@ -57,7 +63,7 @@ export function toSettingsRow(state, uid) {
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York',
     accent: s.accent, mode: s.mode, text_size: s.textSize, template: s.template,
     tier_labels: s.tierLabels, default_carry: s.defaultCarry, show_done: s.showDone,
-    home_scene: h.scene, home_palette: h.palette, home_font: h.font, home_photo_path: h.photoPath || null,
+    home_scene: h.scene, home_palette: h.palette, home_font: h.font, home_quote_color: h.quoteColor || '#ffffff', home_photo_path: h.photoPath || null,
     quote_id: h.quoteId, random_quote: h.randomOnOpen,
     notify_enabled: n.enabled, notify_time: n.time, notify_summary: n.summary,
   };
@@ -69,7 +75,7 @@ export function applySettingsRow(state, r) {
     defaultCarry: r.default_carry, showDone: r.show_done,
   });
   Object.assign(state.home, {
-    scene: r.home_scene, palette: r.home_palette, font: r.home_font,
+    scene: r.home_scene, palette: r.home_palette, font: r.home_font, quoteColor: r.home_quote_color || '#ffffff',
     quoteId: r.quote_id, randomOnOpen: r.random_quote, photoPath: r.home_photo_path || null,
   });
   Object.assign(state.notif, { enabled: r.notify_enabled, time: hhmm(r.notify_time) || '09:00', summary: r.notify_summary });
@@ -91,20 +97,23 @@ async function fetchAll(build) {
 // Loads everything the app needs for the signed-in user.
 export async function pullAll(db, todayKey) {
   const back = (n) => { const d = new Date(todayKey + 'T12:00:00'); d.setDate(d.getDate() - n); return d.toISOString().slice(0, 10); };
-  const [tasks, comps, events, quotes, sessions, settings] = await Promise.all([
+  const [tasks, comps, events, quotes, sessions, settings, photos] = await Promise.all([
     fetchAll(() => db.from('tasks').select('*').or(`repeat.neq.once,done.eq.false,task_date.gte.${back(120)}`).order('created_at')),
     fetchAll(() => db.from('task_completions').select('task_id,completed_on').gte('completed_on', back(400))),
     fetchAll(() => db.from('events').select('*').gte('event_date', back(120)).order('event_date')),
     fetchAll(() => db.from('custom_quotes').select('*').order('created_at')),
     fetchAll(() => db.from('study_sessions').select('*').gte('studied_on', back(90)).order('created_at')),
     db.from('user_settings').select('*').maybeSingle(),
+    fetchAll(() => db.from('task_photos').select('*').order('created_at')),
   ]);
   if (settings.error) throw settings.error;
   const byTask = {};
   comps.forEach((c) => ((byTask[c.task_id] ??= {})[c.completed_on] = true));
+  const photosByTask = {};
+  photos.forEach((p) => (photosByTask[p.task_id || p.event_id] ??= []).push(fromPhotoRow(p)));
   return {
-    tasks: tasks.map((r) => fromTaskRow(r, byTask[r.id] || {})),
-    events: events.map(fromEventRow),
+    tasks: tasks.map((r) => ({ ...fromTaskRow(r, byTask[r.id] || {}), photos: photosByTask[r.id] || [] })),
+    events: events.map((r) => ({ ...fromEventRow(r), photos: photosByTask[r.id] || [] })),
     customQuotes: quotes.map(fromQuoteRow),
     sessions: sessions.map(fromSessionRow),
     settingsRow: settings.data,
@@ -215,4 +224,47 @@ export async function downloadPhoto(db, path) {
   const { data, error } = await db.storage.from('home-photos').download(path);
   if (error) throw error;
   return await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(data); });
+}
+
+/* ---------------- task photos (private, encrypted-at-rest bucket) ---------------- */
+export const PHOTO_QUOTA = 25 * 1024 * 1024;   // 25 MB per user
+// owner = { taskId } or { eventId }
+export async function uploadTaskPhoto(db, uid, owner, photo) {
+  const blob = await (await fetch(photo.dataUrl)).blob();
+  const ownerId = owner.taskId || owner.eventId;
+  const path = `${uid}/${ownerId}/${photo.id}.jpg`;
+  const up = await db.storage.from('task-photos').upload(path, blob, { upsert: false, contentType: 'image/jpeg' });
+  if (up.error) throw up.error;
+  const row = { id: photo.id, task_id: owner.taskId || null, event_id: owner.eventId || null, path, bytes: blob.size, width: photo.w, height: photo.h };
+  const ins = await db.from('task_photos').insert(row);
+  if (ins.error) { await db.storage.from('task-photos').remove([path]); throw ins.error; }
+  return { id: photo.id, path, bytes: blob.size, w: photo.w, h: photo.h, createdAt: Date.now() };
+}
+export async function deleteTaskPhotos(db, photos) {
+  if (!photos?.length) return;
+  await db.storage.from('task-photos').remove(photos.map((p) => p.path));
+  await db.from('task_photos').delete().in('id', photos.map((p) => p.id));
+}
+const urlCache = new Map();
+export async function photoUrl(db, path) {
+  const hit = urlCache.get(path);
+  if (hit && hit.exp > Date.now()) return hit.url;
+  const { data, error } = await db.storage.from('task-photos').createSignedUrl(path, 3600);
+  if (error) throw error;
+  urlCache.set(path, { url: data.signedUrl, exp: Date.now() + 50 * 60000 });
+  return data.signedUrl;
+}
+export async function storageUsed(db) {
+  const { data, error } = await db.rpc('storage_used');
+  if (error) throw error;
+  return Number(data) || 0;
+}
+export async function profileStats(db) {
+  const { data, error } = await db.rpc('profile_stats');
+  if (error) throw error;
+  return data;
+}
+export async function sendFeedback(db, row) {
+  const { error } = await db.from('feedback').insert(row);
+  if (error) throw error;
 }

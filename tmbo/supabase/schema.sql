@@ -2,6 +2,8 @@
 --  TMBO (There Must Be Order) database schema for Supabase
 --  Paste this whole file into Supabase > SQL Editor > New query > Run.
 --  It is safe to run more than once.
+--  NEW PROJECT? After this file, run each file in supabase/migrations/ in
+--  number order (001_v1.1.sql, ...) to get the latest version.
 -- =====================================================================
 
 -- ---------------------------------------------------------------------

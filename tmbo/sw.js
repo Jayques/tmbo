@@ -2,9 +2,9 @@
 //  TMBO service worker: offline support + push notifications.
 //  Bump CACHE when you change app files so phones pick up the update.
 // =====================================================================
-const CACHE = 'tmbo-v1.0.0';
+const CACHE = 'tmbo-v1.1.0';
 const SHELL = [
-  './', './index.html', './css/styles.css', './js/app.js', './js/cloud.js', './js/config.js',
+  './', './index.html', './css/styles.css', './js/app.js', './js/cloud.js', './js/config.js', './js/vendor/qrcode.js',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
   './icons/favicon-32.png', './icons/badge-72.png',
 ];
