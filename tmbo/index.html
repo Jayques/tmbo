@@ -13,6 +13,14 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<!-- iPhone launch screens -->
+<link rel="apple-touch-startup-image" media="(device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3)" href="icons/splash-1320x2868.png">
+<link rel="apple-touch-startup-image" media="(device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3)" href="icons/splash-1290x2796.png">
+<link rel="apple-touch-startup-image" media="(device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3)" href="icons/splash-1206x2622.png">
+<link rel="apple-touch-startup-image" media="(device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3)" href="icons/splash-1179x2556.png">
+<link rel="apple-touch-startup-image" media="(device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3)" href="icons/splash-1170x2532.png">
+<link rel="apple-touch-startup-image" media="(device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2)" href="icons/splash-828x1792.png">
+<link rel="apple-touch-startup-image" media="(device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2)" href="icons/splash-750x1334.png">
 <link rel="stylesheet" href="css/styles.css">
 </head>
 <body data-template="classic">
@@ -24,7 +32,7 @@
       <div class="brand"><span class="logo" data-logo></span>TMBO</div>
       <div class="hdr-right">
         <button class="iconbtn sm" id="hdrLock" aria-label="Lock TMBO now" hidden></button>
-        <button class="pill" id="syncPill"><i></i><span id="syncText">This device</span></button>
+        <button class="avatarbtn" id="profileBtn" aria-label="Open your profile"><span id="avatarInitial"></span><i id="syncDot"></i></button>
       </div>
     </div>
     <div id="todoHead" hidden>
@@ -86,12 +94,15 @@
       <div class="card" id="sessions"></div>
     </section>
 
+    <!-- PROFILE -->
+    <section class="view" id="view-profile"></section>
+
     <!-- SETTINGS -->
     <section class="view" id="view-settings">
       <div id="installSettings"></div>
 
       <div class="sec-title">Account</div>
-      <div class="card" id="acctCard"></div>
+      <div class="card"><div class="row"><div><b>Profile &amp; account</b><small>Your email, password, activity, storage, sharing and feedback.</small></div><button class="btn ghost" id="sOpenProfile">Open</button></div></div>
 
       <div class="sec-title">Home screen</div>
       <div class="card">
@@ -135,6 +146,12 @@
 </div>
 
 <button class="fab" id="fab" aria-label="Add task" hidden></button>
+<div class="fabshade" id="fabShade" hidden></div>
+<div class="fabmenu" id="fabMenu" hidden>
+  <button data-new="todo"><span data-ic="list"></span><b>To-Do</b><small>New task for today</small></button>
+  <button data-new="calendar"><span data-ic="cal"></span><b>Calendar</b><small>New event for today</small></button>
+  <button data-new="study"><span data-ic="timer"></span><b>Study</b><small>Start a focus session</small></button>
+</div>
 
 <nav class="tabbar"><div class="tabbar-inner">
   <button class="tab active" data-tab="home"><span data-ic="home"></span>Home</button>
@@ -153,6 +170,7 @@
     <input class="txt" id="fTitle" placeholder="What needs to get done?" maxlength="140">
     <label class="f" for="fNotes">Notes <span class="opt">(optional)</span></label>
     <textarea class="txt" id="fNotes" rows="2"></textarea>
+    <div id="fAddonsBox"></div>
     <label class="f">Priority tier</label>
     <div class="tierpick" id="fTier"></div>
     <label class="f">How often?</label>

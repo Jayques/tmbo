@@ -1,16 +1,29 @@
 {
+  "id": "./",
   "name": "TMBO: There Must Be Order",
   "short_name": "TMBO",
-  "description": "To-dos by priority, event countdowns, reminders and a study timer.",
+  "description": "Plan your day by priority, track tests and deadlines with countdowns, get reminders, and study with a focus timer.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#0f1535",
   "theme_color": "#4f46e5",
+  "categories": ["productivity", "education", "lifestyle"],
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
     { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Add a task", "short_name": "Add task", "url": "./?action=add-task", "icons": [{ "src": "icons/sc-task.png", "sizes": "96x96", "type": "image/png" }] },
+    { "name": "Add an event", "short_name": "Add event", "url": "./?action=add-event", "icons": [{ "src": "icons/sc-event.png", "sizes": "96x96", "type": "image/png" }] },
+    { "name": "Start a focus session", "short_name": "Study", "url": "./?action=study", "icons": [{ "src": "icons/sc-study.png", "sizes": "96x96", "type": "image/png" }] },
+    { "name": "Today's to-do list", "short_name": "Today", "url": "./#todo", "icons": [{ "src": "icons/sc-today.png", "sizes": "96x96", "type": "image/png" }] }
+  ],
+  "screenshots": [
+    { "src": "docs/screenshots/home.png", "sizes": "780x1688", "type": "image/png", "form_factor": "narrow", "label": "Home: your quote and Today's Top 3" },
+    { "src": "docs/screenshots/todo.png", "sizes": "780x1688", "type": "image/png", "form_factor": "narrow", "label": "To-do list by priority tier" },
+    { "src": "docs/screenshots/calendar.png", "sizes": "780x1688", "type": "image/png", "form_factor": "narrow", "label": "Calendar with event countdowns" }
   ]
 }
